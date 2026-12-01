@@ -20,7 +20,8 @@ import goals.core.clockText
 private const val STEP = 30
 
 /**
- * Choosing when a workout gates: its start and end in half-hour steps, or all day. [onDefault],
+ * Choosing when a workout gates: its start and end in half-hour steps, a morning, afternoon or
+ * evening preset, or all day. [onDefault],
  * when given, drops a day's own window for the workout's. [onDone] goes back.
  */
 @Composable
@@ -42,7 +43,8 @@ fun WindowEditor(title: String, window: Window, onChange: (Window) -> Unit, onDo
                     },
                 ),
             )
-            InkNote(if (window.allDay) "Gated all day." else "Gated ${clockText(window.start)} to ${clockText(window.end)}.")
+            // The preset matching the window is filled; none is when the times were set by hand.
+            InkSegments(Window.PRESETS.map { it.first }, Window.PRESETS.indexOfFirst { it.second == window }, { onChange(Window.PRESETS[it].second) })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             InkButton("All day", { onChange(Window.ALL_DAY) }, Modifier.weight(1f), filled = false)

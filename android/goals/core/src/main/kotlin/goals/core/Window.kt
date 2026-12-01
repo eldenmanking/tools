@@ -20,6 +20,13 @@ data class Window(val start: Int, val end: Int) {
     companion object {
         val ALL_DAY = Window(0, MINUTES_PER_DAY)
 
+        /** Quick picks in the window editor: morning 0:00–12:00, afternoon 11:00–15:00, evening 21:00–24:00. */
+        val PRESETS: List<Pair<String, Window>> = listOf(
+            "Morning" to Window(0, 12 * 60),
+            "Afternoon" to Window(11 * 60, 15 * 60),
+            "Evening" to Window(21 * 60, MINUTES_PER_DAY),
+        )
+
         /** "06:00-10:00" (or "6:00-10:00") -> Window, or null if it isn't one. */
         fun parse(s: String?): Window? {
             val p = s?.split('-')?.takeIf { it.size == 2 } ?: return null
