@@ -6,6 +6,11 @@ import com.android.resources.Density
 import com.android.resources.ScreenOrientation
 import goals.app.Need
 import goals.core.DayEvent
+import goals.core.Breaks
+import goals.core.FocusBlock
+import goals.core.FocusRun
+import goals.core.FocusView
+import goals.core.Span
 import goals.core.GoalProgress
 import goals.core.GoalRule
 import goals.core.Goals
@@ -230,5 +235,35 @@ class ScreensTest {
     @Test
     fun setup() = paparazzi.snapshot {
         SetupScreen(missing = listOf(Need.OVERLAY, Need.BATTERY), onOpen = {}, onSkip = null)
+    }
+
+    private val work = FocusBlock("Work", listOf(1, 2, 3, 4, 5), "09:00-17:00", listOf("12:00-13:00", "15:00-15:30"), Breaks(5, 50))
+    private val workRun = FocusRun("Work", "09:00", "17:00", listOf(Span("12:00", "13:00")), 5, 50)
+
+    @Test
+    fun gateFocus() = paparazzi.snapshot {
+        GateScreen("2026-11-17", locked.copy(focus = listOf(workRun)), unknownReason = null, checking = false, error = null, onCheckAgain = {},
+            onDebugUnlock = null, onSkip = {}, extras = GateExtras(null, {}, {}, breakMinutes = 5), focus = workRun, minute = 10 * 60)
+    }
+
+    @Test
+    fun focus() = paparazzi.snapshot {
+        AppFrame(Tab.Focus, {}) {
+            FocusScreen(FocusView(listOf(work)), null, null, FocusUi(
+                draft = listOf(work, FocusBlock("Night", listOf(0, 1, 2, 3, 4, 5, 6), "22:00-24:00", breaks = Breaks(0, 60))),
+                saved = listOf(work), inEffect = listOf(work), saving = false, errors = emptyList(), notice = null,
+                onOpen = {}, onAdd = {}, onSave = {},
+            ))
+        }
+    }
+
+    @Test
+    fun focusEditor() = paparazzi.snapshot {
+        AppFrame(Tab.Focus, {}) { FocusEditor(work, {}, {}, {}, {}, {}, {}) }
+    }
+
+    @Test
+    fun breaksEditor() = paparazzi.snapshot {
+        AppFrame(Tab.Focus, {}) { BreaksEditor("Work breaks", Breaks(5, 50), {}, {}) }
     }
 }

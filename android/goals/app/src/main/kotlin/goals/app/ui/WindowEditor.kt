@@ -20,13 +20,22 @@ import goals.core.clockText
 private const val STEP = 30
 
 /**
- * Choosing when a workout gates: its start and end in half-hour steps, or all day. [onDefault],
- * when given, drops a day's own window for the workout's. [onDone] goes back.
+ * Choosing a span of the day: its start and end in half-hour steps, or all day ([allDay] false
+ * leaves that out). [onDefault], when given, drops a day's own window for the workout's. [onDone]
+ * goes back. [intro] says what the span does.
  */
 @Composable
-fun WindowEditor(title: String, window: Window, onChange: (Window) -> Unit, onDone: () -> Unit, onDefault: (() -> Unit)? = null) {
+fun WindowEditor(
+    title: String,
+    window: Window,
+    onChange: (Window) -> Unit,
+    onDone: () -> Unit,
+    onDefault: (() -> Unit)? = null,
+    intro: String = "Apps are locked only in this window, until the workout is in your log.",
+    allDay: Boolean = true,
+) {
     TabPage(title) {
-        InkText("Apps are locked only in this window, until the workout is in your log.", size = 20.sp)
+        InkText(intro, size = 20.sp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             InkList(
                 rows = listOf(
@@ -42,11 +51,13 @@ fun WindowEditor(title: String, window: Window, onChange: (Window) -> Unit, onDo
                     },
                 ),
             )
-            InkNote(if (window.allDay) "Gated all day." else "Gated ${clockText(window.start)} to ${clockText(window.end)}.")
+            InkNote(if (window.allDay) "All day." else "${clockText(window.start)} to ${clockText(window.end)}.")
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            InkButton("All day", { onChange(Window.ALL_DAY) }, Modifier.weight(1f), filled = false)
-            if (onDefault != null) InkButton("Usual time", onDefault, Modifier.weight(1f), filled = false)
+        if (allDay || onDefault != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (allDay) InkButton("All day", { onChange(Window.ALL_DAY) }, Modifier.weight(1f), filled = false)
+                if (onDefault != null) InkButton("Usual time", onDefault, Modifier.weight(1f), filled = false)
+            }
         }
         InkButton("Done", onDone, Modifier.fillMaxWidth())
     }

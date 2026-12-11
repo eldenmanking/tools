@@ -2,8 +2,9 @@
 
 An Android app for an e-ink tablet (a Viwoods AI Paper, Android 13, build 1.5.6). On scheduled gym
 days it blocks every app outside an allowlist until the day's goals are met in the gym log Google
-Sheet. It also tracks a schedule-based streak with freeze tokens. It isn't a launcher; the device
-keeps its own.
+Sheet. It also tracks a schedule-based streak with freeze tokens, and can lock apps in focus blocks
+(work hours, say) whatever the workouts, with free periods and breaks. It isn't a launcher; the
+device keeps its own.
 
 ```
 goals
@@ -55,15 +56,20 @@ goals
      isn't done is in its window and an app outside the allowlist opens, it shows a full-screen
      gate. It judges the time itself from the cached status, so windows open and close offline. The
      app itself, the launcher and system settings are always allowed.
-   - The gate offers 2 minutes open, once an hour (by the wall clock, so it runs out with the
-     screen off too), and an unlock code: the phone page shows it once today is done or skipped,
-     and the tablet checks it without a connection (HMAC of the date with the token; 5 wrong
-     codes, then 15 minutes' wait).
+   - Focus blocks gate the same way, on their days and hours, whatever the workouts, except in
+     their free periods (lunch, say).
+   - The gate offers a break: apps open for a while, then lock again, once every so often (by the
+     wall clock, so it runs out with the screen off too). Each workout and focus block sets its own
+     (2 minutes every hour unless changed; none at all is allowed); when both gate, the shorter
+     break, the less often. It also takes an unlock code: the phone page shows it once today is
+     done or skipped, and the tablet checks it without a connection (HMAC of the date with the
+     token; 5 wrong codes, then 15 minutes' wait). The code opens the workouts, not focus blocks,
+     unless today's status couldn't be fetched at all.
    - The gate shows the streak, tokens, today's goals and progress, and a "Check again" button.
    - A persistent notification shows the streak, tokens and today's status. It is redrawn only
      when something changes.
-   - The app's own screen has Status, Schedule, Goals and Allowlist tabs, for the schedule and
-     default week, the goals and the allowlist.
+   - The app's own screen has Status, Plan, Goals, Focus and Apps tabs, for the schedule and
+     default week, the goals, the focus blocks and the allowlist.
    - The last status is cached for offline use. The app checks the status when a blocked app
      opens, and refreshes it infrequently in the background (see Memory: no WorkManager).
    - A cached status counts only for the day it is from (in the sheet's time zone) and only while
@@ -143,6 +149,9 @@ What the tablet's own framework does (from a decompiled `services.jar` of firmwa
 9. Unlock code for when the tablet is offline. Done: bookmark `<gate.url>?token=<PAGE_TOKEN>&action=page`
    on a phone (its own token, so the app's never sits in the phone's history); it shows today's status, a 6-digit code once today is done or skipped, and a link to
    skip today with a token. Type the code on the gate ("Enter code").
+10. Focus blocks and breaks per block. Done: the Focus tab sets blocks (name, days, hours, free
+    periods, breaks); a change starts today unless a block it changes starts within the hour (or
+    runs now), else from tomorrow. Each workout's breaks are set in its editor.
 
 ## Building
 Open this folder (`android/goals`) in Android Studio, or run:

@@ -86,6 +86,7 @@ function loadScript({ sheets = {}, timeZone = 'America/New_York', props = {} } =
           if (Buffer.byteLength(String(v)) > MAX_PROPERTY_BYTES) throw new Error('property ' + k + ' is too large');
           store[k] = String(v);
         },
+        deleteProperty: (k) => { delete store[k]; },
       }),
     },
     ContentService: {

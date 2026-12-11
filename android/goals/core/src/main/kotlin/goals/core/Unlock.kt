@@ -10,13 +10,16 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * What this device opened by itself, kept in a file both processes read (see UnlockStore):
- * [openDay], the day an unlock code opened (yyyy-mm-dd, the sheet's date), and when the
- * allowance was last started. [wrongCodes] counts wrong codes in a row, the last at [lastWrong].
+ * [openDay], the day an unlock code opened (yyyy-mm-dd, the sheet's date; it opens workouts, not
+ * focus blocks), and when the last break started and how long it was. [wrongCodes] counts wrong
+ * codes in a row, the last at [lastWrong].
  */
 @Serializable
 data class Unlocks(
     val openDay: String? = null,
     val allowanceStart: Long? = null,
+    /** The break's length when it started; null from before breaks were set per block: 2. */
+    val allowanceMinutes: Int? = null,
     val wrongCodes: Int = 0,
     val lastWrong: Long? = null,
 )

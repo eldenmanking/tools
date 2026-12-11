@@ -533,3 +533,67 @@ test('unlock code: HOTP truncation (RFC 4226 example), signed bytes too, padded 
   assert.equal(C.unlockMessage('2026-11-20'), 'open:2026-11-20');
   assert.equal(C.unlockCodeFrom([0, 0, 0, 5, ...Array(15).fill(0), 0]), '000005');
 });
+
+// ---- focus blocks and breaks -------------------------------------------------
+
+const WORK = { name: 'Work', days: [1, 2, 3, 4, 5], window: '9:00-17:00', free: ['12:00-13:00'], breaks: { minutes: 5, every: 50 } };
+
+test('breaks: workouts keep their own; bad ones are refused; sessions carry them', () => {
+  const rules = [{ type: 'section', name: 'Push', min: 1 }];
+  const ok = C.validateGoals({}, [{ name: 'Push', rules, breaks: { minutes: 0, every: 5 } }, { name: 'Pull', rules }], SUN);
+  assert.equal(ok.ok, true, ok.errors.join());
+  assert.deepEqual(ok.workouts.map((w) => w.breaks), [{ minutes: 0, every: 60 }, undefined]);
+  for (const breaks of [{ minutes: 61, every: 90 }, { minutes: 5, every: 4 }, { minutes: 1.5, every: 60 }, { minutes: 5 }]) {
+    assert.match(C.validateGoals({}, [{ name: 'Push', rules, breaks }], SUN).errors.join(), /break/);
+  }
+  const goals = C.parseGoalEntries([{ from: SUN, workouts: [{ name: 'Push', rules, breaks: { minutes: 10, every: 30 } }, { name: 'Pull', rules }] }]);
+  assert.deepEqual(C.goalsView(goals[0].goals)[0].breaks, { minutes: 10, every: 30 });
+  const st = C.computeStatus(C.parseSchedule(week(SUN, ['Push + Pull', 'Rest', 'Rest', 'Rest', 'Rest', 'Rest', 'Rest'])), goals, {}, SUN, [], null, 0);
+  assert.deepEqual(st.sessions.map((s) => [s.breakMinutes, s.breakEvery]), [[10, 30], [2, 60]]);
+});
+
+test('focus: blocks are checked and cleaned up', () => {
+  const ok = C.validateFocus([], [WORK, { name: 'Night', days: [0, 6, 6], window: '21:00-24:00' }], SUN, 0);
+  assert.equal(ok.ok, true, ok.errors.join());
+  assert.deepEqual(ok.blocks, [
+    { name: 'Work', days: [1, 2, 3, 4, 5], window: '09:00-17:00', free: ['12:00-13:00'], breaks: { minutes: 5, every: 50 } },
+    { name: 'Night', days: [0, 6], window: '21:00-24:00', free: [] },
+  ]);
+  const bad = C.validateFocus([], [
+    { name: '', days: [1], window: '9:00-17:00' },
+    { name: 'A', days: [], window: '17:00-9:00' },
+    { name: 'B', days: [7], window: '9:00-17:00', free: ['8:00-10:00', 'x'] },
+    { name: 'C', days: [1], window: '9:00-17:00', free: ['10:00-12:00', '11:00-13:00'], breaks: { minutes: -1 } },
+    { name: 'c', days: [1], window: '9:00-17:00' },
+  ], SUN, 0).errors.join('\n');
+  for (const re of [/block 1: needs a name/, /A: needs one or more days/, /A: bad time window/, /B: needs one or more days/,
+    /B: free period 8:00-10:00 is outside/, /B: bad free period "x"/, /C: free periods 10:00-12:00 and 11:00-13:00 overlap/,
+    /C: a break/, /"c" is listed twice/]) assert.match(bad, re);
+});
+
+test('focus: a save takes effect today unless a block it changes starts within the hour', () => {
+  const MON = C.addDays(SUN, 1);
+  const saved = [{ from: SUN, blocks: [C.validateFocus([], [WORK], SUN, 0).blocks[0]] }];
+  const looser = [{ ...WORK, free: ['11:00-13:00'] }];
+  // Monday 7:59: Work starts at 9:00, more than an hour away.
+  assert.equal(C.validateFocus(saved, looser, MON, 7 * 60 + 59).from, MON);
+  // 8:00, or while it runs: from tomorrow.
+  assert.equal(C.validateFocus(saved, looser, MON, 8 * 60).from, C.addDays(MON, 1));
+  assert.equal(C.validateFocus(saved, looser, MON, 10 * 60).from, C.addDays(MON, 1));
+  // Adding or dropping a block counts too; a block on another day doesn't.
+  assert.equal(C.validateFocus(saved, [], MON, 10 * 60).from, C.addDays(MON, 1));
+  assert.equal(C.validateFocus(saved, [WORK, { name: 'Sun', days: [0], window: '9:00-10:00' }], MON, 10 * 60).from, MON);
+  // Late at night, a change to a block starting just after midnight waits a day more.
+  const early = [{ from: SUN, blocks: [{ name: 'Early', days: [2], window: '00:30-06:00', free: [] }] }];
+  assert.equal(C.validateFocus(early, [], MON, 23 * 60 + 40).from, C.addDays(MON, 2));
+  assert.equal(C.validateFocus(early, [], MON, 23 * 60).from, MON);
+});
+
+test('focus: status lists today\'s blocks whatever the workouts', () => {
+  const MON = C.addDays(SUN, 1);
+  const focus = [{ from: SUN, blocks: C.validateFocus([], [WORK], SUN, 0).blocks }];
+  const st = C.computeStatus({}, GOALS, {}, MON, [], null, 600, focus);
+  assert.deepEqual(st.focus, [{ name: 'Work', start: '09:00', end: '17:00', free: [{ start: '12:00', end: '13:00' }], breakMinutes: 5, breakEvery: 50 }]);
+  assert.deepEqual(C.computeStatus({}, GOALS, {}, SUN, [], null, 600, focus).focus, []);
+  assert.deepEqual(C.computeStatus({}, GOALS, {}, MON, [], null, 600).focus, []);
+});

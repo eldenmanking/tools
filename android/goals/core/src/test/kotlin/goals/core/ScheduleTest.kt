@@ -113,4 +113,26 @@ class ScheduleTest {
         assertEquals(false, windowLocked(today.plusDays(1), 0, at("22:59"), ny))
         assertEquals(true, windowLocked(today.plusDays(1), 0, at("23:00"), ny))
     }
+
+    @Test
+    fun focusBlocksParseSaveAndCheckLikeTheServer() {
+        val text = """{"today":"2026-11-17","focus":{"current":[{"name":"Work","days":[1,2,3,4,5],"window":"09:00-17:00",
+            "free":["12:00-13:00"],"breaks":{"minutes":5,"every":50}}],"pending":{"from":"2026-11-18","blocks":[]}}}"""
+        val v = (ScheduleJson.parse(text) as ScheduleResult.Ok).view
+        assertEquals(FocusBlock("Work", listOf(1, 2, 3, 4, 5), "09:00-17:00", listOf("12:00-13:00"), Breaks(5, 50)), v.focus.current.single())
+        assertEquals(emptyList(), editableFocus(v))
+        assertEquals(
+            """{"action":"saveFocus","blocks":[{"name":"Night","days":[0],"window":"22:00-24:00","free":[]}]}""",
+            ScheduleJson.saveFocus(listOf(FocusBlock("Night", listOf(0), "22:00-24:00"))),
+        )
+        assertEquals(emptyList(), focusErrors(v.focus.current))
+        val bad = focusErrors(listOf(
+            FocusBlock("", emptyList(), "17:00-09:00"),
+            FocusBlock("A", listOf(1), "09:00-17:00", listOf("08:00-10:00", "09:30-11:00"), Breaks(5, 4)),
+        )).joinToString(" ")
+        for (part in listOf("needs a name", "needs one or more days", "bad time window", "outside its hours", "overlap", "more often")) {
+            assert(part in bad) { "$part not in $bad" }
+        }
+        assertEquals(listOf("Upper: a break is 0 to 60 minutes."), goalsErrors(listOf(Workout("Upper", listOf(GoalRule("section", "Push")), breaks = Breaks(90, 120)))))
+    }
 }

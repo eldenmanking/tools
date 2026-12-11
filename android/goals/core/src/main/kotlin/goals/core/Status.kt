@@ -37,6 +37,17 @@ data class DayEvent(
     val event: String,
 )
 
+/**
+ * While gated, apps can open for [minutes] at a time, once every [every] minutes from when the last
+ * break started (DEFAULT_BREAKS in Core.js). 0 minutes: no breaks.
+ */
+@Serializable
+data class Breaks(val minutes: Int = 2, val every: Int = 60) {
+    companion object {
+        val DEFAULT = Breaks()
+    }
+}
+
 /** One workout of today's plan with its window and goals (computeStatus sessions in Core.js). */
 @Serializable
 data class Session(
@@ -47,8 +58,44 @@ data class Session(
     val end: String = "24:00",
     val done: Boolean = false,
     val goalsProgress: List<GoalProgress> = emptyList(),
+    val breakMinutes: Int = 2,
+    val breakEvery: Int = 60,
 ) {
     val window: Window get() = Window(minuteOf(start) ?: 0, minuteOf(end) ?: MINUTES_PER_DAY)
+    val breaks: Breaks get() = Breaks(breakMinutes, breakEvery)
+}
+
+/** A span of the day, "HH:MM" to "HH:MM". */
+@Serializable
+data class Span(val start: String, val end: String) {
+    val window: Window get() = Window(minuteOf(start) ?: 0, minuteOf(end) ?: MINUTES_PER_DAY)
+}
+
+/**
+ * A focus block running today (computeStatus focus in Core.js): apps are gated in its window,
+ * whatever the workouts, except in its [free] periods.
+ */
+@Serializable
+data class FocusRun(
+    val name: String,
+    val start: String,
+    val end: String,
+    val free: List<Span> = emptyList(),
+    val breakMinutes: Int = 2,
+    val breakEvery: Int = 60,
+) {
+    val window: Window get() = Window(minuteOf(start) ?: 0, minuteOf(end) ?: MINUTES_PER_DAY)
+    val breaks: Breaks get() = Breaks(breakMinutes, breakEvery)
+
+    /** Whether it gates at [minute]: in its window and not in a free period. */
+    fun gatesAt(minute: Int): Boolean = minute in window && free.none { minute in it.window }
+
+    /** When gating that started by [minute] stops: the next free period, else the window's end. */
+    fun until(minute: Int): Int = free.map { it.window.start }.filter { it > minute }.minOrNull()?.coerceAtMost(window.end) ?: window.end
+
+    /** The next minute after [minute] at which it starts gating, if any today. */
+    fun nextLock(minute: Int): Int? =
+        (listOf(window.start) + free.map { it.window.end }).filter { it > minute && it < window.end && gatesAt(it) }.minOrNull()
 }
 
 @Serializable
@@ -71,6 +118,8 @@ data class Status(
     val open: Boolean = false,
     /** Today's workouts, each with its window, in plan order. Empty from servers before windows. */
     val sessions: List<Session> = emptyList(),
+    /** Today's focus blocks. Empty from servers before focus blocks. */
+    val focus: List<FocusRun> = emptyList(),
     /** Today can be skipped: it's blocked and a token is left to spend. */
     val canSkip: Boolean = false,
     val streak: Int = 0,
@@ -100,6 +149,13 @@ fun Status.gatedAt(minute: Int): Boolean = if (sessions.isEmpty()) blocked else 
 /** The next workout not done yet whose window starts after [minute], if any. */
 fun Status.nextSession(minute: Int): Session? =
     if (skipped || open) null else sessions.filter { !it.done && it.window.start > minute }.minByOrNull { it.window.start }
+
+/** The focus block gating apps at [minute], if any. Focus blocks gate whatever the workouts. */
+fun Status.focusAt(minute: Int): FocusRun? = focus.firstOrNull { it.gatesAt(minute) }
+
+/** The next minute after [minute] at which a focus block starts gating, with the block. */
+fun Status.nextFocusLock(minute: Int): Pair<FocusRun, Int>? =
+    focus.mapNotNull { f -> f.nextLock(minute)?.let { f to it } }.minByOrNull { it.second }
 
 /** Either a status or the server's (or parser's) error message. */
 sealed interface StatusResult {

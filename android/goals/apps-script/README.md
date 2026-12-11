@@ -32,6 +32,14 @@ properties), one per dated entry, each a JSON array:
     *min* is ignored. Example: Skate = Figure skating.
 - `ALLOWLIST_<date>`: the packages allowed from that date. While today is blocked, every app
   outside the list in effect is blocked.
+- `FOCUS_<date>`: the focus blocks from that date, each
+  `{ name, days: [0..6] (0 = Sunday), window: "09:00-17:00", free: ["12:00-13:00"], breaks? }`.
+  On its days a block gates apps outside the allowlist in its window, whatever the workouts, except
+  in its free periods.
+
+A workout or focus block can set `breaks: { minutes, every }`: while it gates, the tablet opens apps
+for *minutes* (0 to 60; 0 is none), once every *every* minutes from when the last break started.
+Without it, 2 minutes every 60.
 
 - `SKIP_<date>`: `true` when that day was skipped with a freeze token (the app's "Skip today").
 - `GRANT_<date>`: a whole number of extra freeze tokens usable on that date only, spent before
@@ -58,6 +66,10 @@ Each day is judged by the goals in effect that day, so changing goals never rewr
   weeks that aren't saved, so changing it never changes today or an earlier day.
 - Saved goals and allowlists take effect the next day (server date), so changing them never
   unblocks anything today. A workout that is still planned from tomorrow on can't be removed.
+- Saved focus blocks take effect today, unless a block they add, change or drop (today, or just
+  after midnight) starts within an hour or is running; then from the next day where that doesn't
+  hold. Saving also drops blocks saved earlier to start later. Skips, tokens and unlock codes don't
+  open focus blocks; the streak ignores them.
 
 ## Deploy
 1. Go to script.google.com > New project. Create files `Core.gs` and `Code.gs` and paste in the

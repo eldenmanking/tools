@@ -31,6 +31,15 @@ import goals.app.ui.WindowEditor
 import goals.core.CodeResult
 import goals.core.Window
 import goals.core.allowanceReady
+import goals.core.breaksFor
+import goals.core.startBreak
+import goals.core.Breaks
+import goals.core.FocusBlock
+import goals.core.editableFocus
+import goals.app.ui.BreaksEditor
+import goals.app.ui.FocusEditor
+import goals.app.ui.FocusScreen
+import goals.app.ui.FocusUi
 import goals.core.clockText
 import goals.core.minuteOfDay
 import goals.core.planParts
@@ -85,6 +94,9 @@ fun GoalsApp(store: StatusStore, unlockStore: UnlockStore, source: StatusSource,
     var enteringCode by remember { mutableStateOf(false) }
     var codeMessage by remember { mutableStateOf<String?>(null) }
     var editingWindow by rememberSaveable { mutableStateOf(false) }
+    var editingBreaks by rememberSaveable { mutableStateOf(false) }
+    // The focus block's page open: "window", "breaks", "free:<index>", or null for the block itself.
+    var focusPage by rememberSaveable { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableStateOf(Tab.Status) }
@@ -161,13 +173,16 @@ fun GoalsApp(store: StatusStore, unlockStore: UnlockStore, source: StatusSource,
         unlocks = u
         unlockStore.save(u)
     }
+    // The breaks of whatever gates now (judged without breaks running, so a running one doesn't change them).
+    val breaks = breaksFor(plain)
     val extras = GateExtras(
-        allowanceAt = allowanceReady(unlocks, now)?.let { clockText(minuteOfDay(it, zone)) },
+        allowanceAt = allowanceReady(unlocks, now, breaks)?.let { clockText(minuteOfDay(it, zone)) },
         onAllowance = {
             val t = Instant.now()
-            if (allowanceReady(unlocks, t) == null) { now = t; keep(unlocks.copy(allowanceStart = t.toEpochMilli())) }
+            startBreak(unlocks, t, breaks)?.let { now = t; keep(it) }
         },
         onCode = { codeMessage = null; enteringCode = true },
+        breakMinutes = breaks.minutes,
     )
     if (enteringCode) {
         BackHandler { enteringCode = false }
@@ -212,6 +227,8 @@ fun GoalsApp(store: StatusStore, unlockStore: UnlockStore, source: StatusSource,
             onSkip = skip,
             session = (state as? GateState.Locked)?.session,
             extras = extras,
+            focus = (state as? GateState.Locked)?.focus,
+            minute = minute,
         )
     }
     if (onOpen != null) {
@@ -277,7 +294,15 @@ fun GoalsApp(store: StatusStore, unlockStore: UnlockStore, source: StatusSource,
                         schedule.goalsDraft = draft.toMutableList().also { if (w == null) it.removeAt(open) else it[open] = w }
                         schedule.goalsSaver.errors = emptyList()
                     }
-                    if (editingWindow) {
+                    if (editingBreaks) {
+                        BackHandler { editingBreaks = false }
+                        BreaksEditor(
+                            "${draft[open].name.ifBlank { "Workout" }} breaks",
+                            draft[open].breaks ?: Breaks.DEFAULT,
+                            { b -> update(draft[open].copy(breaks = b.takeIf { it != Breaks.DEFAULT })) },
+                            { editingBreaks = false },
+                        )
+                    } else if (editingWindow) {
                         BackHandler { editingWindow = false }
                         WindowEditor(
                             "${draft[open].name.ifBlank { "Workout" }} locks apps",
@@ -297,6 +322,7 @@ fun GoalsApp(store: StatusStore, unlockStore: UnlockStore, source: StatusSource,
                             onDelete = { update(null); schedule.editingWorkout = null },
                             onDone = { schedule.editingWorkout = null },
                             onWindow = { editingWindow = true },
+                            onBreaks = { editingBreaks = true },
                         )
                     }
                 } else {
@@ -320,6 +346,83 @@ fun GoalsApp(store: StatusStore, unlockStore: UnlockStore, source: StatusSource,
                                     schedule.editingWorkout = draft.size
                                 },
                                 onSave = schedule::saveGoals,
+                            )
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+            Tab.Focus -> {
+                LaunchedEffect(Unit) { schedule?.loadOnce() }
+                val draft = schedule?.focusDraft
+                val open = schedule?.editingFocus
+                if (schedule != null && draft != null && open != null && open in draft.indices) {
+                    val block = draft[open]
+                    fun update(b: FocusBlock?) {
+                        schedule.focusDraft = draft.toMutableList().also { if (b == null) it.removeAt(open) else it[open] = b }
+                        schedule.focusSaver.errors = emptyList()
+                    }
+                    val page = focusPage
+                    val freeAt = page?.removePrefix("free:")?.toIntOrNull()?.takeIf { page.startsWith("free:") && it in block.free.indices }
+                    val title = block.name.ifBlank { "Focus block" }
+                    when {
+                        page == "window" -> {
+                            BackHandler { focusPage = null }
+                            WindowEditor("$title locks apps", block.gated, { w -> update(block.copy(window = w.format())) }, { focusPage = null },
+                                intro = "Apps are locked in these hours on the block's days, except in its free periods.")
+                        }
+                        page == "breaks" -> {
+                            BackHandler { focusPage = null }
+                            BreaksEditor("$title breaks", block.breaks ?: Breaks.DEFAULT,
+                                { b -> update(block.copy(breaks = b.takeIf { it != Breaks.DEFAULT })) }, { focusPage = null })
+                        }
+                        freeAt != null -> {
+                            BackHandler { focusPage = null }
+                            WindowEditor("$title: free period", Window.parse(block.free[freeAt]) ?: block.gated,
+                                { w -> update(block.copy(free = block.free.toMutableList().also { it[freeAt] = w.format() })) }, { focusPage = null },
+                                intro = "Apps are open in this period, inside the block's hours.", allDay = false)
+                        }
+                        else -> {
+                            BackHandler { schedule.editingFocus = null }
+                            FocusEditor(
+                                block,
+                                ::update,
+                                onWindow = { focusPage = "window" },
+                                onFree = { i ->
+                                    if (i != null) focusPage = "free:$i"
+                                    else {
+                                        update(block.copy(free = block.free + newFreePeriod(block.gated).format()))
+                                        focusPage = "free:${block.free.size}"
+                                    }
+                                },
+                                onBreaks = { focusPage = "breaks" },
+                                onDelete = { update(null); schedule.editingFocus = null },
+                                onDone = { schedule.editingFocus = null },
+                            )
+                        }
+                    }
+                } else {
+                    val v = schedule?.view
+                    FocusScreen(
+                        focus = v?.focus,
+                        message = if (schedule == null) "Add gate.url and gate.token to local.properties to see your focus blocks." else schedule.loadError,
+                        onRetry = schedule?.takeIf { it.loadError != null && !it.loading }?.let { s -> { s.load() } },
+                        ui = if (v != null && draft != null) {
+                            FocusUi(
+                                draft = draft,
+                                saved = editableFocus(v),
+                                inEffect = v.focus.current,
+                                saving = schedule.focusSaver.saving,
+                                errors = schedule.focusSaver.errors,
+                                notice = schedule.focusSaver.notice,
+                                onOpen = { focusPage = null; schedule.editingFocus = it },
+                                onAdd = {
+                                    schedule.focusDraft = draft + FocusBlock(if (draft.isEmpty()) "Work" else "")
+                                    focusPage = null
+                                    schedule.editingFocus = draft.size
+                                },
+                                onSave = schedule::saveFocus,
                             )
                         } else {
                             null
@@ -362,3 +465,8 @@ fun GoalsApp(store: StatusStore, unlockStore: UnlockStore, source: StatusSource,
         }
     }
 }
+
+/** A new free period inside [w]: lunch, 12:00–13:00, when it fits, else the block's first hour. */
+private fun newFreePeriod(w: Window): Window =
+    Window(maxOf(w.start, 12 * 60), minOf(w.end, 13 * 60)).takeIf { it.start < it.end }
+        ?: Window(w.start, minOf(w.end, w.start + 60))

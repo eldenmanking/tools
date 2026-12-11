@@ -23,6 +23,11 @@
 //   POST <url>?token=T  body {"action":"skipToday"}  (spends a freeze token to unblock today)
 //   POST <url>?token=T  body {"action":"saveAllowlist","packages":["com.a.b",...]}
 //                             (takes effect tomorrow)
+//   POST <url>?token=T  body {"action":"saveFocus","blocks":[{"name":"Work","days":[1,2,3,4,5],
+//                             "window":"09:00-17:00","free":["12:00-13:00"],
+//                             "breaks":{"minutes":5,"every":50}}]}
+//                             (takes effect today unless a block it changes starts
+//                             within an hour; see validateFocus)
 //
 // Script properties set by hand: SHEET_ID (the gym log spreadsheet) and, for
 // testing only, ALLOW_FAKE_TODAY. setup() creates TOKEN (the app's: every action,
@@ -66,7 +71,7 @@ function doGet(e) {
   return handle_(e, function (data, today, nowMin) {
     var action = (e.parameter.action || 'status');
     if (action === 'status') {
-      return computeStatus(data.plan, data.goals, data.exercise, today, data.allowlist, data.tokens, nowMin);
+      return computeStatus(data.plan, data.goals, data.exercise, today, data.allowlist, data.tokens, nowMin, data.focus);
     }
     if (action === 'schedule') {
       var ws = weekStartOf(today);
@@ -82,7 +87,8 @@ function doGet(e) {
           current: goalsView(goals.current),
           pending: goals.pending && { from: goals.pending.from, workouts: goalsView(goals.pending.goals) }
         },
-        allowlist: allowlistFor(data.allowlist, today)
+        allowlist: allowlistFor(data.allowlist, today),
+        focus: focusFor(data.focus, today)
       };
     }
     return { error: 'unknown action ' + action };
@@ -121,6 +127,14 @@ function doPost(e) {
         if (!a.ok) return { ok: false, errors: a.errors };
         save_(props, 'ALLOWLIST', a.row[0], a.row[1] ? a.row[1].split(',') : []);
         return { ok: true, effectiveFrom: a.row[0], allowlist: allowlistFor(settings_().allowlist, today) };
+      }
+      if (body.action === 'saveFocus') {
+        var fv = validateFocus(data.focus, body.blocks, today, nowMin);
+        if (!fv.ok) return { ok: false, errors: fv.errors };
+        // Blocks saved earlier to start after these would undo them.
+        data.focus.forEach(function (f) { if (f.from > fv.from) props.deleteProperty(settingKey('FOCUS', f.from)); });
+        save_(props, 'FOCUS', fv.from, fv.blocks);
+        return { ok: true, effectiveFrom: fv.from, focus: focusFor(settings_().focus, today) };
       }
       return { error: 'unknown action ' + body.action };
     });
@@ -235,7 +249,7 @@ function page_(e) {
       }
     }
     var data = readData_();
-    var st = computeStatus(data.plan, data.goals, data.exercise, c.today, data.allowlist, data.tokens, c.nowMin);
+    var st = computeStatus(data.plan, data.goals, data.exercise, c.today, data.allowlist, data.tokens, c.nowMin, data.focus);
     var link = ScriptApp.getService().getUrl() + '?token=' + encodeURIComponent(e.parameter.token) + '&action=page';
     var fake = props.getProperty('ALLOW_FAKE_TODAY') !== 'true' ? '' : ['today', 'now'].map(function (k) {
       return e.parameter[k] ? '&' + k + '=' + encodeURIComponent(e.parameter[k]) : '';
@@ -268,6 +282,12 @@ function pageBody_(st, link, asking, note, code) {
       }).join(', ');
       return '<li class="' + (s.done ? 'done' : '') + '"><b>' + esc_(s.workout) + '</b> · ' + when +
         (s.done ? ' · done' : '') + '<br>' + goals + '</li>';
+    }).join('') + '</ul>';
+  }
+  if (st.focus.length) {
+    h += '<ul>' + st.focus.map(function (f) {
+      var free = f.free.map(function (w) { return w.start + '–' + w.end; }).join(', ');
+      return '<li><b>' + esc_(f.name) + '</b> · ' + f.start + '–' + f.end + (free ? ' · free ' + free : '') + '</li>';
     }).join('') + '</ul>';
   }
   h += '<p>Streak ' + st.streak + ' · Tokens ' + st.tokens + ' of ' + MAX_TOKENS +
@@ -314,5 +334,5 @@ function readData_() {
     { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' }).values || [];
   var header = (ex[1] || []).map(cellIso_);
   var s = settings_();
-  return { exercise: parseExercise(header, ex.slice(2)), plan: s.plan, goals: s.goals, allowlist: s.allowlist, tokens: s.tokens };
+  return { exercise: parseExercise(header, ex.slice(2)), plan: s.plan, goals: s.goals, allowlist: s.allowlist, focus: s.focus, tokens: s.tokens };
 }

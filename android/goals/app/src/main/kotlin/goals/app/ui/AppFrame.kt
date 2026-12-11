@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /** The app's own tabs, in tab bar order. */
-enum class Tab(val label: String) { Status("Status"), Schedule("Schedule"), Goals("Goals"), Allowlist("Allowlist") }
+enum class Tab(val label: String) { Status("Status"), Schedule("Plan"), Goals("Goals"), Focus("Focus"), Allowlist("Apps") }
 
 /** The app's own screen: [content] for the [selected] tab above a tab bar that stays put. */
 @Composable

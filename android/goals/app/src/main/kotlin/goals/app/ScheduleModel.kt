@@ -12,7 +12,9 @@ import goals.core.ScheduleResult
 import goals.core.ScheduleView
 import goals.core.WeekDay
 import goals.core.Workout
+import goals.core.FocusBlock
 import goals.core.editableAllowlist
+import goals.core.editableFocus
 import goals.core.editableDefault
 import goals.core.editableGoals
 import goals.core.windowsOn
@@ -74,6 +76,9 @@ class ScheduleModel(private val client: GateClient, private val scope: Coroutine
     var goalsDraft by mutableStateOf<List<Workout>?>(null)
     /** The workout open in the goals editor, by index into [goalsDraft]. */
     var editingWorkout by mutableStateOf<Int?>(null)
+    var focusDraft by mutableStateOf<List<FocusBlock>?>(null)
+    /** The block open in the focus editor, by index into [focusDraft]. */
+    var editingFocus by mutableStateOf<Int?>(null)
 
     var picking by mutableStateOf<PickTarget?>(null)
 
@@ -81,6 +86,7 @@ class ScheduleModel(private val client: GateClient, private val scope: Coroutine
     val weekSaver = Saver(scope)
     val allowSaver = Saver(scope)
     val goalsSaver = Saver(scope)
+    val focusSaver = Saver(scope)
 
     fun loadOnce() {
         if (view == null && !loading) load()
@@ -96,6 +102,7 @@ class ScheduleModel(private val client: GateClient, private val scope: Coroutine
                     weekDrafts = emptyMap()
                     allowDraft = editableAllowlist(r.view)
                     goalsDraft = editableGoals(r.view)
+                    focusDraft = editableFocus(r.view)
                     loadError = null
                 }
                 is ScheduleResult.Error -> loadError = "Couldn't load the schedule: ${r.message}"
@@ -143,6 +150,11 @@ class ScheduleModel(private val client: GateClient, private val scope: Coroutine
     fun saveGoals() {
         val workouts = goalsDraft ?: return
         goalsSaver.run(client, ScheduleJson.saveGoals(workouts), { "Saved." }) { load(); onSaved() }
+    }
+
+    fun saveFocus() {
+        val blocks = focusDraft ?: return
+        focusSaver.run(client, ScheduleJson.saveFocus(blocks), { "Saved. Starts $it." }) { load(); onSaved() }
     }
 
     fun editor(): DefaultWeekUi {

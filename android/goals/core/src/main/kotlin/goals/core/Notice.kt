@@ -9,15 +9,21 @@ fun notice(state: GateState, cached: Status?, minute: Int = 0): Notice {
     return when (state) {
         is GateState.Locked -> {
             val goals = state.session?.goalsProgress ?: state.status.goalsProgress
-            val what = state.session?.let { "${it.workout} until ${clockText(it.window.end)}" } ?: planNames(state.status.workout)
-            Notice("Locked · $what · ${goals.count { it.met }} of ${goals.size} goals", stats)
+            val workout = if (!state.workout) null
+                else state.session?.let { "${it.workout} until ${clockText(it.window.end)}" } ?: planNames(state.status.workout)
+            val focus = state.focus?.let { "${it.name} until ${clockText(it.until(minute))}" }
+            val parts = listOfNotNull(workout, focus) + listOfNotNull(if (workout != null) "${goals.count { it.met }} of ${goals.size} goals" else null)
+            Notice("Locked · ${parts.joinToString(" · ")}", stats)
         }
         is GateState.Unknown -> Notice("Locked · today not checked yet", state.reason)
         GateState.Open -> {
             val next = cached?.nextSession(minute)
+            val focus = cached?.nextFocusLock(minute)
             val pending = cached != null && cached.todayScheduled && !cached.open
             Notice(
                 when {
+                    focus != null && (next == null || focus.second < next.window.start) ->
+                        "Open · ${focus.first.name} locks at ${clockText(focus.second)}"
                     next != null -> "Open · ${next.workout} gates at ${clockText(next.window.start)}"
                     pending -> "Open · ${planNames(cached!!.workout)} not done yet"
                     cached?.skipped == true -> "Skipped today"
