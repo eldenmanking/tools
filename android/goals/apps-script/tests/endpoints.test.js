@@ -295,3 +295,33 @@ test('page: needs the page token; shows the code once nothing is left to gate; s
   // Names are escaped.
   assert.doesNotMatch(s.page({ token: PAGE, today: '2026-11-17' }), /<script/);
 });
+
+test('saveFocus: stores blocks from today or later, drops ones saved to start later, and status lists them', () => {
+  const s = setup();
+  const work = { name: 'Work', days: [1, 2, 3, 4, 5], window: '09:00-17:00', free: ['12:00-13:00'], breaks: { minutes: 5, every: 50 } };
+  // Tuesday 2026-11-17 at 10:00, Work is running: from tomorrow.
+  const r = s.post({ token: TOKEN, today: '2026-11-17', now: '10:00' }, { action: 'saveFocus', blocks: [work] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.effectiveFrom, '2026-11-18');
+  assert.deepEqual(s.get({ token: TOKEN, today: '2026-11-17', now: '10:00' }).focus, []);
+  assert.equal(s.get({ token: TOKEN, today: '2026-11-18' }).focus[0].name, 'Work');
+  // The next morning at 7:00 a looser one starts today and replaces it.
+  const loose = s.post({ token: TOKEN, today: '2026-11-18', now: '07:00' }, { action: 'saveFocus', blocks: [{ ...work, free: [] , window: '10:00-17:00' }] });
+  assert.equal(loose.effectiveFrom, '2026-11-18');
+  assert.deepEqual(s.get({ token: TOKEN, today: '2026-11-18', action: 'schedule' }).focus.current.map((b) => b.window), ['10:00-17:00']);
+  // A save from today drops one saved earlier to start tomorrow.
+  s.post({ token: TOKEN, today: '2026-11-18', now: '12:00' }, { action: 'saveFocus', blocks: [] });
+  assert.ok(s.props['FOCUS_2026-11-19']);
+  s.post({ token: TOKEN, today: '2026-11-19', now: '07:00' }, { action: 'saveFocus', blocks: [{ ...work, window: '09:00-18:00' }] });
+  assert.deepEqual(Object.keys(s.props).filter((k) => k.startsWith('FOCUS_')).sort(), ['FOCUS_2026-11-18', 'FOCUS_2026-11-19']);
+  assert.equal(s.get({ token: TOKEN, today: '2026-11-19' }).focus[0].end, '18:00');
+  assert.match(s.page({ token: PAGE, today: '2026-11-19' }), /Work<\/b> · 09:00–18:00 · free 12:00–13:00/);
+  // While Work runs a change waits for tomorrow; saving today's blocks again drops that pending change.
+  assert.equal(s.post({ token: TOKEN, today: '2026-11-19', now: '10:00' }, { action: 'saveFocus', blocks: [] }).effectiveFrom, '2026-11-20');
+  assert.ok(s.props['FOCUS_2026-11-20']);
+  const again = s.post({ token: TOKEN, today: '2026-11-19', now: '10:00' }, { action: 'saveFocus', blocks: [{ ...work, window: '09:00-18:00' }] });
+  assert.equal(again.effectiveFrom, '2026-11-19');
+  assert.equal(s.props['FOCUS_2026-11-20'], undefined);
+  const bad = s.post({ token: TOKEN, today: '2026-11-19' }, { action: 'saveFocus', blocks: [{ name: 'X', days: [], window: '9-5' }] });
+  assert.equal(bad.ok, false);
+});

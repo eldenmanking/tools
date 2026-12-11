@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import goals.core.FocusRun
 import goals.core.GoalProgress
 import goals.core.MAX_TOKENS
 import goals.core.Session
@@ -26,10 +27,10 @@ import goals.core.clockText
 import goals.core.planNames
 
 /**
- * The gate's ways out besides doing the workout: the allowance ([allowanceAt] is when it can be
- * used again, null when it can now) and typing an unlock code.
+ * The gate's ways out besides doing the workout: a break of [breakMinutes] (0: none here;
+ * [allowanceAt] is when one can start again, null when it can now) and typing an unlock code.
  */
-class GateExtras(val allowanceAt: String?, val onAllowance: () -> Unit, val onCode: () -> Unit)
+class GateExtras(val allowanceAt: String?, val onAllowance: () -> Unit, val onCode: () -> Unit, val breakMinutes: Int = 2)
 
 /**
  * The gate (mock: "Gate (locked)"). [today] (yyyy-mm-dd) heads the screen. [status] is the
@@ -48,17 +49,23 @@ fun GateScreen(
     onSkip: (() -> Unit)? = null,
     session: Session? = null,
     extras: GateExtras? = null,
+    focus: FocusRun? = null,
+    minute: Int = 0,
 ) {
+    // Only a focus block gates: no workout to log or skip.
+    val focusOnly = focus != null && session == null
     Column(
         modifier = Modifier.fillMaxSize().background(Ink.White).systemBarsPadding().padding(Ink.Gutter),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             InkLabel(dayHeader(today))
-            InkText("Gym first.", size = 44.sp, bold = true)
+            InkText(if (focusOnly) "Focus time." else "Gym first.", size = 44.sp, bold = true)
             InkText(
                 if (unknownReason == null && status != null) {
-                    lockedText(status, session)
+                    val f = focus?.let { "${it.name} keeps them locked until ${clockText(it.until(minute))}." }
+                    if (focusOnly) "Apps are locked for ${focus!!.name} until ${clockText(focus.until(minute))}."
+                    else listOfNotNull(lockedText(status, session), f).joinToString(" ")
                 } else {
                     "Apps are locked until today's status is checked. $unknownReason"
                 },
@@ -67,7 +74,7 @@ fun GateScreen(
 
         // The goals take the space left over and scroll inside their box when there are many.
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            if (unknownReason == null && status != null) GoalsList(status, Modifier.weight(1f, fill = false), session?.goalsProgress)
+            if (unknownReason == null && status != null && !focusOnly) GoalsList(status, Modifier.weight(1f, fill = false), session?.goalsProgress)
             if (status != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     StatBox("${status.streak}", "day streak", Modifier.weight(1f))
@@ -76,7 +83,8 @@ fun GateScreen(
             }
         }
 
-        CheckButtons(status, checking, error, onCheckAgain, onDebugUnlock, onSkip = onSkip, extras = extras)
+        CheckButtons(status, checking, error, onCheckAgain, onDebugUnlock, onSkip = onSkip.takeIf { !focusOnly }, extras = extras,
+            caption = !focusOnly)
     }
 }
 
@@ -153,8 +161,10 @@ fun CheckButtons(
         if (extras != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 val m = Modifier.weight(1f)
-                if (extras.allowanceAt == null) InkButton("2 minutes", extras.onAllowance, m, filled = false, height = 56.dp, size = 20.sp)
-                else InkButton("2 min at ${extras.allowanceAt}", {}, m, filled = false, height = 56.dp, size = 20.sp)
+                val n = extras.breakMinutes
+                if (n <= 0) Unit
+                else if (extras.allowanceAt == null) InkButton(if (n == 1) "1 minute" else "$n minutes", extras.onAllowance, m, filled = false, height = 56.dp, size = 20.sp)
+                else InkButton("$n min at ${extras.allowanceAt}", {}, m, filled = false, height = 56.dp, size = 20.sp)
                 InkButton("Enter code", extras.onCode, m, filled = false, height = 56.dp, size = 20.sp)
             }
         }

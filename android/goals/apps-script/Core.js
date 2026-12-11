@@ -80,6 +80,32 @@ function formatWindow(w) {
   return formatTime_(w.start) + '-' + formatTime_(w.end);
 }
 
+// Breaks: while gated, apps can open for <minutes> at a time, once every <every>
+// minutes (from when the last break started). Each workout and focus block sets
+// its own; 0 minutes means no breaks.
+var DEFAULT_BREAKS = { minutes: 2, every: 60 };
+var MAX_BREAK_MINUTES = 60;
+
+// Checks <b> ({ minutes, every }, or null/undefined for the default), adding
+// problems to <errors> under <label>. Returns the breaks to store, or null for
+// the default.
+function checkBreaks_(b, label, errors) {
+  if (b == null) return null;
+  var whole = function (n) { return typeof n === 'number' && n === Math.floor(n); };
+  if (!whole(b.minutes) || b.minutes < 0 || b.minutes > MAX_BREAK_MINUTES) {
+    errors.push(label + ': a break is a whole number of minutes, 0 to ' + MAX_BREAK_MINUTES);
+  } else if (b.minutes > 0 && (!whole(b.every) || b.every < b.minutes || b.every > 1440)) {
+    errors.push(label + ': breaks need a whole number of minutes between them, at least the break and at most 1440');
+  } else {
+    return { minutes: b.minutes, every: b.minutes > 0 ? b.every : DEFAULT_BREAKS.every };
+  }
+  return null;
+}
+
+function breaksOf_(b) {
+  return b || DEFAULT_BREAKS;
+}
+
 // Minutes from <nowMin> on <today> until <minute> on <iso>.
 function minutesUntil_(today, nowMin, iso, minute) {
   return (isoToUtc_(iso) - isoToUtc_(today)) / 60000 + minute - nowMin;
@@ -442,6 +468,7 @@ function goalsMap_(workouts) {
     var g = w && goals[norm_(w.name)];
     var win = w && parseWindow(w.window);
     if (g && win) g.window = win;
+    if (g && w.breaks) g.breaks = w.breaks;
   });
   return goals;
 }
@@ -476,6 +503,7 @@ function goalsView(goals) {
       rules: goals[k].rules.map(function (r) { return { type: r.type, name: r.name, min: r.min }; })
     };
     if (goals[k].window) v.window = formatWindow(goals[k].window);
+    if (goals[k].breaks) v.breaks = goals[k].breaks;
     return v;
   });
 }
@@ -484,7 +512,8 @@ function goalsView(goals) {
 // unblocks anything today, and a workout still planned from tomorrow on can't
 // be removed (change the schedule first).
 //   workouts: [{ name, rules: [{ type: "section" | "exercise", name, min }], window? }]
-//   (window: "HH:MM-HH:MM", gated all day when left out)
+//   (window: "HH:MM-HH:MM", gated all day when left out; breaks: { minutes, every },
+//   DEFAULT_BREAKS when left out)
 // Returns { ok, errors, from, workouts } (workouts cleaned up, to store).
 function validateGoals(plan, workouts, today) {
   if (!Array.isArray(workouts) || !workouts.length) {
@@ -521,11 +550,15 @@ function validateGoals(plan, workouts, today) {
         }
         return { type: type, name: rn, min: min };
       }),
-      window: win ? formatWindow(win) : undefined
+      window: win ? formatWindow(win) : undefined,
+      breaks: checkBreaks_(w && w.breaks, label, errors)
     });
   });
   var from = addDays(today, 1);
-  out.forEach(function (w) { if (!w.window) delete w.window; });
+  out.forEach(function (w) {
+    if (!w.window) delete w.window;
+    if (!w.breaks) delete w.breaks;
+  });
   var goals = goalsMap_(out);
   var p = plan_(plan);
   // Two weeks from tomorrow cover the default and copied weeks; saved days can
@@ -553,19 +586,21 @@ function validateGoals(plan, workouts, today) {
 //   DEFAULT_<from>       7 workout names, Sunday first (the default week)
 //   GOALS_<from>         [{ name, rules }] (see validateGoals)
 //   ALLOWLIST_<from>     package names
+//   FOCUS_<from>         [{ name, days, window, free, breaks }] (see validateFocus)
 //   SKIP_<date>          true: that day was skipped with a freeze token (saveSkip)
 //   GRANT_<date>         a whole number of extra freeze tokens usable on that date
 //                        only, spent before earned ones. Set by hand; no endpoint.
 // Other properties and malformed values are ignored.
-var SETTING_KEY_RE_ = /^(WEEK|DEFAULT|GOALS|ALLOWLIST|SKIP|GRANT)_(\d{4}-\d{2}-\d{2})$/;
+var SETTING_KEY_RE_ = /^(WEEK|DEFAULT|GOALS|ALLOWLIST|FOCUS|SKIP|GRANT)_(\d{4}-\d{2}-\d{2})$/;
 
 function settingKey(kind, iso) {
   return kind + '_' + iso;
 }
 
-// Returns { plan: { days, defaults }, goals: parseGoalEntries(...), allowlist: parseAllowlist(...) }.
+// Returns { plan: { days, defaults }, goals: parseGoalEntries(...), allowlist: parseAllowlist(...),
+// focus: [{ from, blocks }] sorted by date, tokens: { skips, grants } }.
 function parseSettings(props) {
-  var days = [], defaults = [], goals = [], allow = [], skips = {}, grants = {};
+  var days = [], defaults = [], goals = [], allow = [], focus = [], skips = {}, grants = {};
   Object.keys(props || {}).forEach(function (k) {
     var m = SETTING_KEY_RE_.exec(k);
     if (!m || !isIsoDate(m[2])) return;
@@ -587,6 +622,8 @@ function parseSettings(props) {
       defaults.push([m[2]].concat(v));
     } else if (m[1] === 'GOALS') {
       goals.push({ from: m[2], workouts: v });
+    } else if (m[1] === 'FOCUS') {
+      focus.push({ from: m[2], blocks: v });
     } else {
       allow.push([m[2], v.join(',')]);
     }
@@ -595,6 +632,7 @@ function parseSettings(props) {
     plan: { days: parseSchedule(days), defaults: parseDefaults(defaults) },
     goals: parseGoalEntries(goals),
     allowlist: parseAllowlist(allow),
+    focus: focus.sort(function (a, b) { return a.from < b.from ? -1 : 1; }),
     tokens: { skips: skips, grants: grants }
   };
 }
@@ -627,7 +665,7 @@ function sessionsFor_(goals, plan) {
   if (!isGymDay(plan)) return [];
   return planParts(plan).filter(function (p) { return p.name; }).map(function (p) {
     var g = goals[norm_(p.name)];
-    return { workout: p.name, window: p.window || (g && g.window) || ALL_DAY };
+    return { workout: p.name, window: p.window || (g && g.window) || ALL_DAY, breaks: breaksOf_(g && g.breaks) };
   });
 }
 
@@ -688,7 +726,9 @@ function dayProgress(goals, workout, day) {
 //   nowMin: minutes since midnight today. Apps are gated only in the window of a
 //           workout that isn't done; without nowMin, in every such window.
 // Whatever the windows, the day counts done only when every workout is.
-function computeStatus(schedule, goals, exercise, today, allowlist, tokenDays, nowMin) {
+//   focus: focus entries (parseSettings().focus); today's blocks are listed whatever
+//          the workouts, since they gate apps on their own.
+function computeStatus(schedule, goals, exercise, today, allowlist, tokenDays, nowMin, focus) {
   var skips = (tokenDays && tokenDays.skips) || {}, grants = (tokenDays && tokenDays.grants) || {};
   var streak = 0, longest = 0, tokens = 0, completed = 0;
   var todayGrant = grants[today] || 0, skippedToday = false;
@@ -736,7 +776,7 @@ function computeStatus(schedule, goals, exercise, today, allowlist, tokenDays, n
   var sessions = sessionsFor_(tg, todayWorkout).map(function (s) {
     var sp = dayProgress(tg, s.workout, exercise[today]);
     return { workout: s.workout, start: formatTime_(s.window.start), end: formatTime_(s.window.end),
-      done: sp.done, goalsProgress: sp.progress, _w: s.window };
+      done: sp.done, goalsProgress: sp.progress, breakMinutes: s.breaks.minutes, breakEvery: s.breaks.every, _w: s.window };
   });
   var gatedNow = sessions.some(function (s) {
     return !s.done && (nowMin == null || (s._w.start <= nowMin && nowMin < s._w.end));
@@ -757,6 +797,8 @@ function computeStatus(schedule, goals, exercise, today, allowlist, tokenDays, n
     open: open,
     // Today's workouts, each with its window and goals, in plan order.
     sessions: sessions,
+    // Today's focus blocks: apps are gated in each one's window, except in its free periods.
+    focus: focusOn_(focus || [], today).map(focusView_),
     // Today can still be skipped: blocked, with a token to spend.
     canSkip: scheduled && !tp.done && !skippedToday && tokens + todayGrant > 0,
     streak: streak,
@@ -771,6 +813,116 @@ function computeStatus(schedule, goals, exercise, today, allowlist, tokenDays, n
     pendingAllowlist: allowlistFor(allowlist || [], today).pending,
     history: history.slice(-14)
   };
+}
+
+// ---- focus blocks ----------------------------------------------------------
+
+// A focus block gates apps on its <days> (0 = Sunday) in its <window>, whatever
+// the workouts, except in its <free> periods, with its own breaks. Stored as
+// FOCUS_<from>: [{ name, days, window: "HH:MM-HH:MM", free: ["HH:MM-HH:MM"],
+// breaks? }].
+var MAX_FOCUS_BLOCKS = 10;
+
+// The blocks in effect on <iso> ([] before the first entry) and the next ones
+// saved to take effect later, if any.
+function focusFor(entries, iso) {
+  var current = [], pending = null;
+  for (var i = 0; i < entries.length; i++) {
+    if (entries[i].from <= iso) current = entries[i].blocks;
+    else if (!pending) pending = entries[i];
+  }
+  return { current: current, pending: pending };
+}
+
+// The blocks running on <iso>: [{ name, window, free: [window], breaks }].
+// Malformed stored blocks are left out.
+function focusOn_(entries, iso) {
+  var dow = dayOfWeek(iso);
+  return focusFor(entries, iso).current.filter(function (b) {
+    return b && Array.isArray(b.days) && b.days.indexOf(dow) >= 0 && parseWindow(b.window);
+  }).map(function (b) {
+    return {
+      name: String(b.name),
+      window: parseWindow(b.window),
+      free: (b.free || []).map(parseWindow).filter(function (w) { return w; }),
+      breaks: breaksOf_(b.breaks)
+    };
+  });
+}
+
+function focusView_(b) {
+  return {
+    name: b.name, start: formatTime_(b.window.start), end: formatTime_(b.window.end),
+    free: b.free.map(function (w) { return { start: formatTime_(w.start), end: formatTime_(w.end) }; }),
+    breakMinutes: b.breaks.minutes, breakEvery: b.breaks.every
+  };
+}
+
+function focusKey_(b) {
+  return JSON.stringify([norm_(b.name), formatWindow(b.window), b.free.map(formatWindow), b.breaks.minutes, b.breaks.every]);
+}
+
+// Check new focus blocks and pick when they take effect: today if every block
+// they add, change or drop today starts more than LOCK_MINUTES from now
+// (<nowMin>), else the first later day where that holds. So a block can't be
+// loosened, or added, within an hour of it starting, or while it runs.
+//   entries: the saved ones (parseSettings().focus)
+//   blocks: [{ name, days: [0..6], window, free: [window], breaks? }]
+// Returns { ok, errors, from, blocks } (blocks cleaned up, to store).
+function validateFocus(entries, blocks, today, nowMin) {
+  if (!Array.isArray(blocks)) return { ok: false, errors: ['blocks must be a list'], from: null, blocks: [] };
+  var errors = [], out = [], seen = {};
+  if (blocks.length > MAX_FOCUS_BLOCKS) errors.push('at most ' + MAX_FOCUS_BLOCKS + ' focus blocks');
+  blocks.forEach(function (b, i) {
+    var name = String((b && b.name) || '').trim();
+    var label = name || 'block ' + (i + 1);
+    if (!name) errors.push(label + ': needs a name');
+    else if (seen[norm_(name)]) errors.push('"' + name + '" is listed twice');
+    seen[norm_(name)] = true;
+    var days = (b && Array.isArray(b.days)) ? b.days : [];
+    var dayOk = days.every(function (d) { return typeof d === 'number' && d >= 0 && d <= 6 && d === Math.floor(d); });
+    if (!days.length || !dayOk) errors.push(label + ': needs one or more days, 0 (Sunday) to 6');
+    var win = parseWindow(b && b.window);
+    if (!win) errors.push(label + ': bad time window "' + (b && b.window) + '" (use HH:MM-HH:MM)');
+    var free = ((b && b.free) || []).map(function (f) {
+      var w = parseWindow(f);
+      if (!w) errors.push(label + ': bad free period "' + f + '" (use HH:MM-HH:MM)');
+      else if (win && (w.start < win.start || w.end > win.end)) errors.push(label + ': free period ' + f + ' is outside ' + formatWindow(win));
+      return w;
+    }).filter(function (w) { return w; }).sort(function (x, y) { return x.start - y.start; });
+    for (var j = 1; j < free.length; j++) {
+      if (free[j].start < free[j - 1].end) errors.push(label + ': free periods ' + formatWindow(free[j - 1]) + ' and ' + formatWindow(free[j]) + ' overlap');
+    }
+    var cleaned = {
+      name: name,
+      days: dayOk ? days.filter(function (d, k) { return days.indexOf(d) === k; }).sort() : [],
+      window: win ? formatWindow(win) : '',
+      free: free.map(formatWindow)
+    };
+    var br = checkBreaks_(b && b.breaks, label, errors);
+    if (br) cleaned.breaks = br;
+    out.push(cleaned);
+  });
+  if (errors.length) return { ok: false, errors: errors, from: null, blocks: out };
+  // The first day from today that the save can start on: storing it from there (and dropping
+  // entries saved to start later) changes nothing that starts within the hour, today or tomorrow.
+  var from = null;
+  var changesSoon = function (next) {
+    return [0, 1].some(function (k) {
+      var d = addDays(today, k);
+      var bk = focusOn_(entries, d).map(focusKey_);
+      var after = focusOn_(next, d), ak = after.map(focusKey_);
+      var changed = focusOn_(entries, d).filter(function (x, i) { return ak.indexOf(bk[i]) < 0; })
+        .concat(after.filter(function (x, i) { return bk.indexOf(ak[i]) < 0; }));
+      return changed.some(function (x) { return minutesUntil_(today, nowMin || 0, d, x.window.start) <= LOCK_MINUTES; });
+    });
+  };
+  for (var k = 0; from === null; k++) {
+    var f = addDays(today, k);
+    var next = entries.filter(function (e) { return e.from < f; }).concat([{ from: f, blocks: out }]);
+    if (k >= 2 || !changesSoon(next)) from = f;
+  }
+  return { ok: true, errors: [], from: from, blocks: out };
 }
 
 // ---- unlock code -----------------------------------------------------------
@@ -806,6 +958,7 @@ if (typeof module !== 'undefined') {
     dayProgress: dayProgress, computeStatus: computeStatus,
     parseWindow: parseWindow, formatWindow: formatWindow, planParts: planParts,
     unlockMessage: unlockMessage, unlockCodeFrom: unlockCodeFrom, LOCK_MINUTES: LOCK_MINUTES,
+    focusFor: focusFor, validateFocus: validateFocus, DEFAULT_BREAKS: DEFAULT_BREAKS,
     MIN_GYM_DAYS_PER_WEEK: MIN_GYM_DAYS_PER_WEEK, MAX_TOKENS: MAX_TOKENS
   };
 }

@@ -110,7 +110,7 @@ class WindowGateTest {
         val u = Unlocks(allowanceStart = start.toEpochMilli())
         assertEquals(GateState.Open, gateState(s, at("07:01"), ny, u))
         assertIs<GateState.Locked>(gateState(s, at("07:02"), ny, u))
-        assertEquals(start.plus(ALLOWANCE_EVERY), allowanceReady(u, at("07:30")))
+        assertEquals(start.plus(java.time.Duration.ofHours(1)), allowanceReady(u, at("07:30")))
         assertEquals(null, allowanceReady(u, at("08:00")))
         assertEquals(null, allowanceReady(Unlocks(), at("08:00")))
         // It opens an unknown day too (offline), and winding the clock back doesn't restart it.
@@ -145,5 +145,52 @@ class WindowGateTest {
         assertIs<CodeResult.Wait>(tryCode(u5, "279642", "t0k", "2026-11-17", at("07:10")).first)
         assertEquals(CodeResult.Opened, tryCode(u5, "279642", "t0k", "2026-11-17", at("07:15")).first)
         assertEquals(UnlocksJson.parse(UnlocksJson.encode(u5)), u5)
+    }
+
+    private val work = FocusRun("Work", "09:00", "17:00", listOf(Span("12:00", "13:00")), breakMinutes = 5, breakEvery = 30)
+
+    @Test
+    fun aFocusBlockGatesInItsHoursExceptFreePeriodsWhateverTheWorkouts() {
+        val f = s.copy(focus = listOf(work))
+        assertEquals(GateState.Locked(f, null, work), gateState(f, at("11:00"), ny))
+        assertEquals(GateState.Open, gateState(f, at("12:30"), ny))
+        assertEquals(GateState.Locked(f, null, work), gateState(f, at("13:00"), ny))
+        assertEquals(GateState.Open, gateState(f, at("17:00"), ny))
+        // With a workout gating too, both show; done or skipped workouts leave the block.
+        assertEquals(GateState.Locked(f, upper, work), gateState(f, at("09:30"), ny))
+        assertEquals("Locked · Upper until 10:00 · Work until 12:00 · 0 of 0 goals", notice(gateState(f, at("09:30"), ny), f, 9 * 60 + 30).title)
+        assertEquals(GateState.Locked(f.copy(open = true, skipped = true), null, work), gateState(f.copy(open = true, skipped = true), at("11:00"), ny))
+        assertEquals(12 * 60, work.until(11 * 60))
+        assertEquals(17 * 60, work.until(13 * 60))
+        assertEquals(work to 13 * 60, f.nextFocusLock(12 * 60 + 30))
+        assertEquals(work to 9 * 60, f.nextFocusLock(8 * 60))
+        assertEquals(null, f.nextFocusLock(16 * 60))
+        assertEquals("Locked · Work until 12:00", notice(gateState(f, at("11:00"), ny), f, 11 * 60).title)
+        assertEquals("Open · Work locks at 13:00", notice(GateState.Open, f, 12 * 60 + 30).title)
+    }
+
+    @Test
+    fun anUnlockCodeOpensWorkoutsButNotFocusBlocks() {
+        val f = s.copy(focus = listOf(work))
+        val u = Unlocks(openDay = "2026-11-17")
+        assertEquals(GateState.Open, gateState(f, at("07:00"), ny, u))
+        assertEquals(GateState.Locked(f, null, work), gateState(f, at("11:00"), ny, u))
+    }
+
+    @Test
+    fun breaksComeFromWhatGatesTheShorterAndRarerWhenBoth() {
+        assertEquals(Breaks(5, 30), breaksFor(GateState.Locked(s, null, work)))
+        assertEquals(Breaks(2, 60), breaksFor(GateState.Locked(s, upper, work)))
+        assertEquals(Breaks(10, 20), breaksFor(GateState.Locked(s, upper.copy(breakMinutes = 10, breakEvery = 20))))
+        assertEquals(Breaks.DEFAULT, breaksFor(GateState.Unknown("x")))
+        val f = s.copy(focus = listOf(work))
+        val u = startBreak(Unlocks(), at("11:00"), Breaks(5, 30))!!
+        assertEquals(GateState.Open, gateState(f, at("11:04"), ny, u))
+        assertIs<GateState.Locked>(gateState(f, at("11:05"), ny, u))
+        assertEquals(null, startBreak(u, at("11:29"), Breaks(5, 30)))
+        assertEquals(5, startBreak(u, at("11:30"), Breaks(5, 30))?.allowanceMinutes)
+        assertEquals(null, startBreak(Unlocks(), at("11:00"), Breaks(0, 60)))
+        // A break saved before lengths were stored lasts 2 minutes.
+        assertIs<GateState.Locked>(gateState(f, at("11:02"), ny, Unlocks(allowanceStart = at("11:00").toEpochMilli())))
     }
 }

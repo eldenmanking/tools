@@ -36,6 +36,9 @@ import goals.core.WeekCell
 import goals.core.gatedAt
 import goals.core.gatedSession
 import goals.core.nextSession
+import goals.core.focusAt
+import goals.core.nextFocusLock
+import goals.core.clockText
 import goals.core.planNames
 import goals.core.windowText
 import goals.core.weekCells
@@ -71,6 +74,7 @@ fun HomeScreen(status: Status, check: HomeCheck? = null, minute: Int? = null) {
             InkLabel(dayHeader(status.today))
             InkText(title, size = 44.sp, bold = true)
             InkText(body)
+            if (minute != null) focusLine(status, minute)?.let { InkText(it, size = 20.sp, bold = true) }
         }
 
         // The goals take the space left over and scroll inside their box when there are many.
@@ -169,4 +173,10 @@ private object BelowAnchor : PopupPositionProvider {
 @Composable
 private fun MarkedBox(box: Modifier, text: String, rule: androidx.compose.ui.unit.Dp = Ink.Rule) {
     Box(box.border(rule, Ink.Black), contentAlignment = Alignment.Center) { InkText(text, size = 28.sp, bold = true) }
+}
+
+/** "Focus: Work locks apps until 12:00." or "Work locks apps at 13:00.", or null with no block today. */
+fun focusLine(status: Status, minute: Int): String? {
+    status.focusAt(minute)?.let { return "Focus: ${it.name} locks apps until ${clockText(it.until(minute))}." }
+    return status.nextFocusLock(minute)?.let { (f, at) -> "${f.name} locks apps at ${clockText(at)}." }
 }

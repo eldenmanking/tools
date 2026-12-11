@@ -22,6 +22,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import goals.core.Breaks
 import goals.core.GoalRule
 import goals.core.Goals
 import goals.core.Workout
@@ -77,7 +78,7 @@ fun GoalsScreen(goals: Goals?, message: String?, onRetry: (() -> Unit)?, ui: Goa
                         ) {
                             InkText(starred(w.name.ifBlank { "(no name)" }, w in starred), size = 24.sp, bold = true)
                             w.rules.forEach { InkText(ruleText(it), size = 20.sp) }
-                            InkText("Locks apps ${windowText(w.gated)}", size = 20.sp, color = Ink.Gray)
+                            InkText("Locks apps ${windowText(w.gated)} · ${breaksLine(w.breaks ?: Breaks.DEFAULT).lowercase()}", size = 20.sp, color = Ink.Gray)
                         }
                     }
                 },
@@ -100,9 +101,9 @@ fun GoalsScreen(goals: Goals?, message: String?, onRetry: (() -> Unit)?, ui: Goa
 }
 
 /**
- * One workout: its name, when it locks apps and its goals. Section goals take − and + for how
- * many sets; × removes a goal. [onWindow] and [onAddGoal] open the pages for changing the window
- * and adding a goal; [onDone] goes back to the list.
+ * One workout: its name, when it locks apps, its breaks and its goals. Section goals take − and +
+ * for how many sets; × removes a goal. [onWindow], [onBreaks] and [onAddGoal] open the pages for
+ * changing the window and breaks and adding a goal; [onDone] goes back to the list.
  */
 @Composable
 fun WorkoutEditor(
@@ -112,11 +113,15 @@ fun WorkoutEditor(
     onDelete: () -> Unit,
     onDone: () -> Unit,
     onWindow: () -> Unit = {},
+    onBreaks: () -> Unit = {},
 ) {
     TabPage(title = null) {
         InkLabel("Workout name")
         InkField(workout.name, { onChange(workout.copy(name = it)) })
-        InkList(rows = listOf(@Composable { InkRow("Locks apps", windowText(workout.gated), onClick = onWindow, bold = true) }))
+        InkList(rows = listOf(
+            @Composable { InkRow("Locks apps", windowText(workout.gated), onClick = onWindow, bold = true) },
+            @Composable { InkRow("Breaks", breaksText(workout.breaks ?: Breaks.DEFAULT), onClick = onBreaks, bold = true) },
+        ))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             InkList(
                 modifier = Modifier.weight(1f, fill = false),

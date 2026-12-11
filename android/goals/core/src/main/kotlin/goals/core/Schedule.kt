@@ -22,11 +22,37 @@ data class GoalRule(
     val min: Double = 1.0,
 )
 
-/** A workout: its goals, and when it gates ([window], "HH:MM-HH:MM"; null: all day). */
+/** A workout: its goals, when it gates ([window], "HH:MM-HH:MM"; null: all day) and its breaks (null: the default). */
 @Serializable
-data class Workout(val name: String, val rules: List<GoalRule> = emptyList(), val window: String? = null) {
+data class Workout(
+    val name: String,
+    val rules: List<GoalRule> = emptyList(),
+    val window: String? = null,
+    val breaks: Breaks? = null,
+) {
     val gated: Window get() = Window.parse(window) ?: Window.ALL_DAY
 }
+
+/**
+ * A focus block as saved (validateFocus in Core.js): on [days] (0 = Sunday) it gates apps in
+ * [window], whatever the workouts, except in its [free] periods ("HH:MM-HH:MM" each).
+ */
+@Serializable
+data class FocusBlock(
+    val name: String,
+    val days: List<Int> = listOf(1, 2, 3, 4, 5),
+    val window: String = "09:00-17:00",
+    val free: List<String> = emptyList(),
+    val breaks: Breaks? = null,
+) {
+    val gated: Window get() = Window.parse(window) ?: Window.ALL_DAY
+}
+
+@Serializable
+data class PendingFocus(val from: String, val blocks: List<FocusBlock>)
+
+@Serializable
+data class FocusView(val current: List<FocusBlock> = emptyList(), val pending: PendingFocus? = null)
 
 /** A default week, Sunday first, in effect from [from] (yyyy-mm-dd). */
 @Serializable
@@ -60,6 +86,7 @@ data class ScheduleView(
     @SerialName("default") val defaults: Defaults = Defaults(),
     val goals: Goals = Goals(),
     val allowlist: AllowlistView = AllowlistView(),
+    val focus: FocusView = FocusView(),
     val serverTime: String? = null,
     val timeZone: String? = null,
 )
@@ -133,6 +160,10 @@ object ScheduleJson {
     fun saveGoals(workouts: List<Workout>): String =
         body("saveGoals") { put("workouts", json.encodeToJsonElement(ListSerializer(Workout.serializer()), workouts)) }
 
+    /** The POST body for saving the focus blocks (from today, or later if a change is within the hour). */
+    fun saveFocus(blocks: List<FocusBlock>): String =
+        body("saveFocus") { put("blocks", json.encodeToJsonElement(ListSerializer(FocusBlock.serializer()), blocks)) }
+
     private fun strings(list: List<String>) = JsonArray(list.map(::JsonPrimitive))
 
     private fun body(action: String, fill: JsonObjectBuilder.() -> Unit): String =
@@ -194,7 +225,45 @@ fun goalsErrors(workouts: List<Workout>): List<String> {
         }
         if (w.window != null && Window.parse(w.window) == null) errors.add("${name.ifEmpty { "A workout" }} has a bad time window.")
         if (w.rules.isEmpty()) errors.add("${name.ifEmpty { "A workout" }} needs at least one goal.")
+        w.breaks?.let { errors.addAll(breaksErrors(it, name.ifEmpty { "A workout" })) }
         w.rules.filter { it.name.isBlank() }.forEach { _ -> errors.add("${name.ifEmpty { "A workout" }} has a goal without a name.") }
+    }
+    return errors.distinct()
+}
+
+/** Longest break allowed, in minutes (MAX_BREAK_MINUTES in Core.js). */
+const val MAX_BREAK_MINUTES = 60
+
+/** Why [b] can't be saved (checkBreaks_ in Core.js), for [label]. */
+fun breaksErrors(b: Breaks, label: String): List<String> = when {
+    b.minutes !in 0..MAX_BREAK_MINUTES -> listOf("$label: a break is 0 to $MAX_BREAK_MINUTES minutes.")
+    b.minutes > 0 && b.every !in b.minutes..MINUTES_PER_DAY -> listOf("$label: breaks can't come more often than they last.")
+    else -> emptyList()
+}
+
+/** Focus blocks allowed (MAX_FOCUS_BLOCKS in Core.js). */
+const val MAX_FOCUS_BLOCKS = 10
+
+/** The focus blocks the editor starts from: the ones saved to start later, else the ones in effect. */
+fun editableFocus(view: ScheduleView): List<FocusBlock> = view.focus.pending?.blocks ?: view.focus.current
+
+/** Why [blocks] can't be saved, the same checks the server makes (validateFocus in Core.js). */
+fun focusErrors(blocks: List<FocusBlock>): List<String> {
+    val errors = mutableListOf<String>()
+    if (blocks.size > MAX_FOCUS_BLOCKS) errors.add("At most $MAX_FOCUS_BLOCKS focus blocks.")
+    val seen = mutableSetOf<String>()
+    blocks.forEach { b ->
+        val name = b.name.trim()
+        val label = name.ifEmpty { "A block" }
+        if (name.isEmpty()) errors.add("Every focus block needs a name.")
+        else if (!seen.add(name.lowercase())) errors.add("\"$name\" is listed twice.")
+        if (b.days.isEmpty() || b.days.any { it !in 0..6 }) errors.add("$label needs one or more days.")
+        val win = Window.parse(b.window)
+        if (win == null) errors.add("$label has a bad time window.")
+        val free = b.free.map { f -> Window.parse(f).also { if (it == null) errors.add("$label has a bad free period.") } }.filterNotNull()
+        if (win != null && free.any { it.start < win.start || it.end > win.end }) errors.add("$label has a free period outside its hours.")
+        if (free.sortedBy { it.start }.zipWithNext().any { (a, c) -> c.start < a.end }) errors.add("$label has free periods that overlap.")
+        b.breaks?.let { errors.addAll(breaksErrors(it, label)) }
     }
     return errors.distinct()
 }
