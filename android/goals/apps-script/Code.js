@@ -24,6 +24,10 @@
 //   POST <url>?token=T  body {"action":"saveAllowlist","packages":["com.a.b",...]}
 //                             (takes effect tomorrow)
 //
+// The app adds &device=<id> (its Android ID) to each of these: the allowlist in
+// status, schedule and saveAllowlist is then that device's (see deviceAllowlist in
+// Core.js). Without it they use the shared allowlist.
+//
 // Script properties set by hand: SHEET_ID (the gym log spreadsheet) and, for
 // testing only, ALLOW_FAKE_TODAY. setup() creates TOKEN (the app's: every action,
 // and the key for unlock codes) and PAGE_TOKEN (the phone page's, so TOKEN never
@@ -93,7 +97,7 @@ function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    return handle_(e, function (data, today, nowMin) {
+    return handle_(e, function (data, today, nowMin, device) {
       var props = PropertiesService.getScriptProperties();
       var body = JSON.parse((e.postData && e.postData.contents) || '{}');
       var tomorrow = addDays(today, 1);
@@ -119,8 +123,8 @@ function doPost(e) {
       if (body.action === 'saveAllowlist') {
         var a = validateAllowlist(body.packages, today);
         if (!a.ok) return { ok: false, errors: a.errors };
-        save_(props, 'ALLOWLIST', a.row[0], a.row[1] ? a.row[1].split(',') : []);
-        return { ok: true, effectiveFrom: a.row[0], allowlist: allowlistFor(settings_().allowlist, today) };
+        save_(props, 'ALLOWLIST', a.row[0], a.row[1] ? a.row[1].split(',') : [], device);
+        return { ok: true, effectiveFrom: a.row[0], allowlist: allowlistFor(deviceAllowlist(settings_().allowlist, device), today) };
       }
       return { error: 'unknown action ' + body.action };
     });
@@ -174,7 +178,9 @@ function handle_(e, fn) {
   } else {
     try {
       var c = clock_(e);
-      out = fn(readData_(), c.today, c.nowMin);
+      var device = e.parameter.device || null;
+      if (device !== null && !isDeviceId(device)) throw new Error('not a device id: ' + device);
+      out = fn(readData_(device), c.today, c.nowMin, device);
       out.serverTime = new Date().toISOString();
       out.timeZone = tz_();
     } catch (err) {
@@ -300,12 +306,13 @@ function settings_() {
   return parseSettings(PropertiesService.getScriptProperties().getProperties());
 }
 
-// Store one dated setting, replacing any saved for the same date.
-function save_(props, kind, iso, value) {
-  props.setProperty(settingKey(kind, iso), JSON.stringify(value));
+// Store one dated setting, replacing any saved for the same date (and <device>, for an allowlist).
+function save_(props, kind, iso, value, device) {
+  props.setProperty(settingKey(kind, iso, device), JSON.stringify(value));
 }
 
-function readData_() {
+// The sheet and settings, with the allowlist entries for <device> (null: the shared ones).
+function readData_(device) {
   var book = book_();
   if (book.tabs.indexOf(EXERCISE_TAB) < 0) throw new Error('the sheet has no ' + EXERCISE_TAB + ' tab');
   // Unformatted, so dates come as serial numbers (no time zone to get wrong). Rows are
@@ -314,5 +321,5 @@ function readData_() {
     { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' }).values || [];
   var header = (ex[1] || []).map(cellIso_);
   var s = settings_();
-  return { exercise: parseExercise(header, ex.slice(2)), plan: s.plan, goals: s.goals, allowlist: s.allowlist, tokens: s.tokens };
+  return { exercise: parseExercise(header, ex.slice(2)), plan: s.plan, goals: s.goals, allowlist: deviceAllowlist(s.allowlist, device), tokens: s.tokens };
 }

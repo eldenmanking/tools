@@ -174,6 +174,23 @@ test('saveAllowlist takes effect tomorrow', () => {
   assert.deepEqual(s.get({ token: TOKEN, today: '2026-11-18' }).allowlist, ['com.example.notes']);
 });
 
+test('each device keeps its own allowlist, starting from the shared one', () => {
+  const s = setup({ 'ALLOWLIST_2026-11-01': JSON.stringify(['com.example.notes']) });
+  const tab = { token: TOKEN, device: 'tab1' };
+  const ok = s.post({ ...tab, today: '2026-11-17' }, { action: 'saveAllowlist', packages: ['com.example.reader'] });
+  assert.equal(ok.effectiveFrom, '2026-11-18');
+  assert.deepEqual(ok.allowlist.pending.packages, ['com.example.reader']);
+  assert.deepEqual(JSON.parse(s.props['ALLOWLIST_2026-11-18@tab1']), ['com.example.reader']);
+  assert.equal(s.props['ALLOWLIST_2026-11-18'], undefined);
+  // Today the device still has the shared list; from tomorrow its own. Other devices keep the shared one.
+  assert.deepEqual(s.get({ ...tab, today: '2026-11-17' }).allowlist, ['com.example.notes']);
+  assert.deepEqual(s.get({ ...tab, today: '2026-11-18' }).allowlist, ['com.example.reader']);
+  assert.deepEqual(s.get({ ...tab, today: '2026-11-18', action: 'schedule' }).allowlist.current, ['com.example.reader']);
+  assert.deepEqual(s.get({ token: TOKEN, device: 'phone2', today: '2026-11-18' }).allowlist, ['com.example.notes']);
+  assert.deepEqual(s.get({ token: TOKEN, today: '2026-11-18' }).allowlist, ['com.example.notes']);
+  assert.match(s.get({ token: TOKEN, device: 'no good', today: '2026-11-18' }).error, /not a device id/);
+});
+
 test('saveGoals takes effect tomorrow and leaves earlier days judged by the old goals', () => {
   const s = setup();
   s.post({ token: TOKEN, today: '2026-11-14' },

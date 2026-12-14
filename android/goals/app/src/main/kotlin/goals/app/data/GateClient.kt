@@ -1,5 +1,8 @@
 package goals.app.data
 
+import android.annotation.SuppressLint
+import android.content.Context
+import android.provider.Settings
 import android.util.Log
 import goals.app.BuildConfig
 import goals.core.SaveResult
@@ -17,9 +20,10 @@ import java.net.URLEncoder
 /**
  * The Apps Script web app at [url] (its /exec URL), authorized by [token]. Apps Script answers
  * every request with a redirect to the result, fetched with a GET; redirects are followed here
- * rather than by HttpURLConnection, which may not turn a redirected POST into a GET.
+ * rather than by HttpURLConnection, which may not turn a redirected POST into a GET. [device]
+ * (null: none) picks this device's allowlist on the server, in the status and when saving one.
  */
-class GateClient(private val url: String, private val token: String) : StatusSource {
+class GateClient(private val url: String, private val token: String, private val device: String? = null) : StatusSource {
     override suspend fun fetch(): StatusResult =
         request(null, null).fold({ StatusJson.parse(it) }, { StatusResult.Error(it) })
 
@@ -32,7 +36,8 @@ class GateClient(private val url: String, private val token: String) : StatusSou
 
     /** The response body, or an error message. A [body] makes it a POST. */
     private suspend fun request(action: String?, body: String?): Answer = withContext(Dispatchers.IO) {
-        var target = "$url?token=${URLEncoder.encode(token, "UTF-8")}" + (action?.let { "&action=$it" } ?: "")
+        var target = "$url?token=${URLEncoder.encode(token, "UTF-8")}" + (action?.let { "&action=$it" } ?: "") +
+            (device?.let { "&device=${URLEncoder.encode(it, "UTF-8")}" } ?: "")
         var post = body
         repeat(MAX_HOPS) {
             val conn = URL(target).openConnection() as HttpURLConnection
@@ -75,15 +80,32 @@ class GateClient(private val url: String, private val token: String) : StatusSou
 
 /** What this build talks to: the endpoint from local.properties, else the sample. */
 object StatusSources {
-    /** Null when local.properties names no endpoint. */
-    val client: GateClient? by lazy {
-        if (BuildConfig.GATE_URL.isNotBlank() && BuildConfig.GATE_TOKEN.isNotBlank()) {
-            GateClient(BuildConfig.GATE_URL, BuildConfig.GATE_TOKEN)
-        } else {
-            Log.w("GymGate", "gate.url or gate.token missing from local.properties; using sample data")
-            null
+    private var made = false
+    private var client: GateClient? = null
+
+    /** The endpoint, as this device; null when local.properties names none. */
+    @Synchronized
+    fun client(context: Context): GateClient? {
+        if (!made) {
+            made = true
+            client = if (BuildConfig.GATE_URL.isNotBlank() && BuildConfig.GATE_TOKEN.isNotBlank()) {
+                GateClient(BuildConfig.GATE_URL, BuildConfig.GATE_TOKEN, deviceId(context))
+            } else {
+                Log.w("GymGate", "gate.url or gate.token missing from local.properties; using sample data")
+                null
+            }
         }
+        return client
     }
 
-    val default: StatusSource get() = client ?: SampleStatusSource
+    fun default(context: Context): StatusSource = client(context) ?: SampleStatusSource
+
+    /**
+     * This device's id for its own allowlist: the Android ID, which stays the same across
+     * reinstalls of a build signed with the same key. Null if the system has none.
+     */
+    @SuppressLint("HardwareIds") // the point: one allowlist per device
+    private fun deviceId(context: Context): String? =
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+            ?.takeIf { Regex("[A-Za-z0-9_-]{1,64}").matches(it) }
 }

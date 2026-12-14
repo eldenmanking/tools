@@ -34,7 +34,7 @@ class AllowlistUi(
 @Composable
 fun AllowlistScreen(status: Status?, ui: AllowlistUi?, loading: Boolean = false, loadError: String? = null) {
     TabPage("Allowlist.") {
-        InkText("Ticked apps stay open while today is blocked.", size = 20.sp)
+        InkText("Ticked apps stay open on this device while today is blocked.", size = 20.sp)
         if (ui == null) {
             when {
                 loadError != null -> InkError(loadError)

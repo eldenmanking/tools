@@ -209,6 +209,22 @@ function allowlistFor(entries, iso) {
   return { current: current, pending: pending };
 }
 
+// A device's allowlist entries: from the first one it saved on, its own; before that, and for
+// a device that never saved one (or no device), the shared ones. <allow> is
+// { shared: parseAllowlist(...), devices: { id: parseAllowlist(...) } }.
+function deviceAllowlist(allow, device) {
+  var own = device && Object.prototype.hasOwnProperty.call(allow.devices, device) ? allow.devices[device] : [];
+  if (!own.length) return allow.shared;
+  return allow.shared.filter(function (e) { return e.from < own[0].from; }).concat(own);
+}
+
+// A device id the app sends (its Android ID): letters, digits, _ and -.
+var DEVICE_RE_ = /^[A-Za-z0-9_-]{1,64}$/;
+
+function isDeviceId(s) {
+  return typeof s === 'string' && DEVICE_RE_.test(s);
+}
+
 var PACKAGE_RE_ = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 
 // Check a new allowlist. It takes effect tomorrow (server date), so a change
@@ -552,23 +568,26 @@ function validateGoals(plan, workouts, today) {
 //   WEEK_<sunday>        7 workout names, Sunday first (a saved week)
 //   DEFAULT_<from>       7 workout names, Sunday first (the default week)
 //   GOALS_<from>         [{ name, rules }] (see validateGoals)
-//   ALLOWLIST_<from>     package names
+//   ALLOWLIST_<from>     package names, for devices without their own
+//   ALLOWLIST_<from>@<device>  package names for one device (see deviceAllowlist)
 //   SKIP_<date>          true: that day was skipped with a freeze token (saveSkip)
 //   GRANT_<date>         a whole number of extra freeze tokens usable on that date
 //                        only, spent before earned ones. Set by hand; no endpoint.
 // Other properties and malformed values are ignored.
-var SETTING_KEY_RE_ = /^(WEEK|DEFAULT|GOALS|ALLOWLIST|SKIP|GRANT)_(\d{4}-\d{2}-\d{2})$/;
+var SETTING_KEY_RE_ = /^(WEEK|DEFAULT|GOALS|ALLOWLIST|SKIP|GRANT)_(\d{4}-\d{2}-\d{2})(?:@([A-Za-z0-9_-]{1,64}))?$/;
 
-function settingKey(kind, iso) {
-  return kind + '_' + iso;
+// The property name of a setting; <device> only for an allowlist.
+function settingKey(kind, iso, device) {
+  return kind + '_' + iso + (device ? '@' + device : '');
 }
 
-// Returns { plan: { days, defaults }, goals: parseGoalEntries(...), allowlist: parseAllowlist(...) }.
+// Returns { plan: { days, defaults }, goals: parseGoalEntries(...),
+// allowlist: { shared, devices } (see deviceAllowlist), tokens }.
 function parseSettings(props) {
-  var days = [], defaults = [], goals = [], allow = [], skips = {}, grants = {};
+  var days = [], defaults = [], goals = [], allow = [], devices = {}, skips = {}, grants = {};
   Object.keys(props || {}).forEach(function (k) {
     var m = SETTING_KEY_RE_.exec(k);
-    if (!m || !isIsoDate(m[2])) return;
+    if (!m || !isIsoDate(m[2]) || (m[3] && m[1] !== 'ALLOWLIST')) return;
     var v;
     try { v = JSON.parse(props[k]); } catch (e) { return; }
     if (m[1] === 'SKIP') {
@@ -587,14 +606,18 @@ function parseSettings(props) {
       defaults.push([m[2]].concat(v));
     } else if (m[1] === 'GOALS') {
       goals.push({ from: m[2], workouts: v });
+    } else if (m[3]) {
+      (devices[m[3]] = devices[m[3]] || []).push([m[2], v.join(',')]);
     } else {
       allow.push([m[2], v.join(',')]);
     }
   });
+  var perDevice = {};
+  Object.keys(devices).forEach(function (d) { perDevice[d] = parseAllowlist(devices[d]); });
   return {
     plan: { days: parseSchedule(days), defaults: parseDefaults(defaults) },
     goals: parseGoalEntries(goals),
-    allowlist: parseAllowlist(allow),
+    allowlist: { shared: parseAllowlist(allow), devices: perDevice },
     tokens: { skips: skips, grants: grants }
   };
 }
@@ -797,7 +820,7 @@ if (typeof module !== 'undefined') {
   module.exports = {
     addDays: addDays, serialToIso: serialToIso, dayOfWeek: dayOfWeek, weekStartOf: weekStartOf, isIsoDate: isIsoDate,
     exerciseKey: exerciseKey, setCount: setCount, workoutParts: workoutParts, workoutGoals: workoutGoals, parseExercise: parseExercise, parseGoals: parseGoals,
-    parseSchedule: parseSchedule, parseAllowlist: parseAllowlist, allowlistFor: allowlistFor,
+    parseSchedule: parseSchedule, parseAllowlist: parseAllowlist, allowlistFor: allowlistFor, deviceAllowlist: deviceAllowlist, isDeviceId: isDeviceId,
     parseDefaults: parseDefaults, defaultFor: defaultFor, validateDefault: validateDefault,
     validateAllowlist: validateAllowlist,
     parseGoalEntries: parseGoalEntries, goalsFor: goalsFor, goalsView: goalsView,

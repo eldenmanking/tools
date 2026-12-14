@@ -48,7 +48,8 @@ goals
      default week (at least 4 gym days) that fills unsaved weeks from the next day on.
    - It serves a page for a phone's browser: today's status, an unlock code once nothing is left to
      gate, and skipping today with a token.
-   - It saves goals and allowlists, which take effect the next day.
+   - It saves goals and allowlists, which take effect the next day. Each device has its own
+     allowlist (keyed by its Android ID), starting from a shared one until it saves its own.
    - Access needs a secret token in the URL, so the app needs no Google sign-in.
 2. **Android app** (Kotlin and Jetpack Compose; `core` holds the logic, `app` the UI).
    - A foreground service watches the foreground app with UsageStatsManager. While a workout that

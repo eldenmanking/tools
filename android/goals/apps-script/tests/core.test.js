@@ -213,6 +213,19 @@ test('allowlist: a saved change takes effect tomorrow, never today', () => {
   assert.deepEqual(C.allowlistFor([], today).current, []);
 });
 
+test('deviceAllowlist: a device follows the shared list until its own first entry', () => {
+  const shared = [{ from: '2026-11-01', packages: ['a.b'] }, { from: '2026-11-10', packages: ['c.d'] }, { from: '2026-11-20', packages: ['e.f'] }];
+  const allow = { shared, devices: { tab: [{ from: '2026-11-12', packages: ['x.y'] }] } };
+  assert.deepEqual(C.deviceAllowlist(allow, 'tab').map((e) => e.from), ['2026-11-01', '2026-11-10', '2026-11-12']);
+  assert.deepEqual(C.allowlistFor(C.deviceAllowlist(allow, 'tab'), '2026-11-11').current, ['c.d']);
+  assert.deepEqual(C.allowlistFor(C.deviceAllowlist(allow, 'tab'), '2026-11-25').current, ['x.y']);
+  assert.equal(C.deviceAllowlist(allow, 'phone'), shared);
+  assert.equal(C.deviceAllowlist(allow, null), shared);
+  assert.equal(C.deviceAllowlist(allow, 'constructor'), shared);
+  assert.equal(C.isDeviceId('9774d56d682e549c'), true);
+  assert.equal(C.isDeviceId('a b'), false);
+});
+
 test('computeStatus: reports today\'s allowlist with the block state', () => {
   const s = C.parseSchedule(week(SUN, ['Rest', 'Skate', 'Push', 'Rest', 'Push', 'Push', 'Rest']));
   const entries = C.parseAllowlist([['2026-11-01', 'com.example.reader']]);
@@ -298,11 +311,15 @@ test('parseSettings: reads dated properties and ignores the rest', () => {
     'GOALS_2026-11-02': JSON.stringify([{ name: 'Push', rules: [{ type: 'section', name: 'Push', min: 3 }] }]),
     'ALLOWLIST_2026-11-02': JSON.stringify(['com.example.notes']),
     'ALLOWLIST_2026-11-05': '{not json',
+    'ALLOWLIST_2026-11-06@tablet1': JSON.stringify(['com.example.reader']),
+    'ALLOWLIST_2026-11-07@bad id': JSON.stringify(['com.example.x']),  // not a device id
+    'GOALS_2026-11-09@tablet1': '[]',                              // only allowlists are per device
     'GOALS_2026-13-01': '[]',                                     // not a date
   });
   assert.equal(C.workoutFor(s.plan, '2026-11-02'), 'Push');
   assert.equal(C.workoutFor(s.plan, '2026-11-09'), 'Upper');
-  assert.deepEqual(s.allowlist, [{ from: '2026-11-02', packages: ['com.example.notes'] }]);
+  assert.deepEqual(s.allowlist.shared, [{ from: '2026-11-02', packages: ['com.example.notes'] }]);
+  assert.deepEqual(s.allowlist.devices, { tablet1: [{ from: '2026-11-06', packages: ['com.example.reader'] }] });
   assert.deepEqual(s.goals.map((e) => e.from), ['2026-11-02']);
   assert.equal(s.goals[0].goals.push.rules[0].min, 3);
 });

@@ -20,7 +20,7 @@ class GateActivity : ComponentActivity() {
             override fun handleOnBackPressed() = goHome()
         })
         val store = StatusStore(this)
-        setContent { GoalsApp(store, UnlockStore(this), StatusSources.default, onOpen = { finish() }) }
+        setContent { GoalsApp(store, UnlockStore(this), StatusSources.default(this), onOpen = { finish() }) }
     }
 
     private fun goHome() {

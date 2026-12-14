@@ -22,7 +22,7 @@ import goals.core.editableAllowlist
 import goals.core.editableGoals
 import goals.app.data.SampleStatusSource
 import goals.app.data.StatusSource
-import goals.app.data.StatusSources
+import goals.app.data.GateClient
 import goals.app.data.StatusStore
 import goals.app.data.UnlockStore
 import goals.app.ui.CodeScreen
@@ -120,7 +120,7 @@ fun GoalsApp(store: StatusStore, unlockStore: UnlockStore, source: StatusSource,
         }
     }
     val check: () -> Unit = { fetch(RefreshTrigger.USER) }
-    val client = StatusSources.client.takeIf { source === it }
+    val client = source as? GateClient
     // Spends a freeze token on today, then fetches the status that shows it open.
     val skip: (() -> Unit)? = client?.let { c ->
         {

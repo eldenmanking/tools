@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
                     onSkip = if (required) null else ({ skippedOptional = true }),
                 )
             } else {
-                GoalsApp(store, unlocks, StatusSources.default)
+                GoalsApp(store, unlocks, StatusSources.default(this))
             }
         }
     }

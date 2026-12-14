@@ -32,6 +32,10 @@ properties), one per dated entry, each a JSON array:
     *min* is ignored. Example: Skate = Figure skating.
 - `ALLOWLIST_<date>`: the packages allowed from that date. While today is blocked, every app
   outside the list in effect is blocked.
+- `ALLOWLIST_<date>@<device>`: the same for one device, whose app sends `&device=<id>` (its
+  Android ID) with each request. A device follows the shared `ALLOWLIST_<date>` entries until the
+  first list it saves takes effect, then only its own; saving from the app always saves the
+  device's own list.
 
 - `SKIP_<date>`: `true` when that day was skipped with a freeze token (the app's "Skip today").
 - `GRANT_<date>`: a whole number of extra freeze tokens usable on that date only, spent before
