@@ -135,7 +135,8 @@ What the tablet's own framework does (from a decompiled `services.jar` of firmwa
    optimization), then polish for e-ink.
 7. Gated time windows instead of whole days. Done: each workout has a window in the Goals tab
    (all day without one) and a day can set its own in the day picker; missing one window doesn't
-   lock the rest of the day. A workout can change until an hour before its window. The Schedule
+   lock the rest of the day. The window editor has morning (0:00–12:00), afternoon (11:00–15:00)
+   and evening (21:00–24:00) presets. A workout can change until an hour before its window. The Schedule
    tab lists a day's workouts comma separated, with their windows.
 8. A 2-minute allowance while gated. Done: it runs by the wall clock (screen off too) and can be
    used again an hour after it was started. When it runs out the gate comes back over whatever is

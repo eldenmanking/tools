@@ -87,6 +87,8 @@ class ScheduleTest {
         listOf("10:00-06:00", "06:00", "25:00-26:00", "x").forEach { assertEquals(null, Window.parse(it), it) }
         assertEquals("6:00–10:00", windowText(Window(360, 600)))
         assertEquals("all day", windowText(Window.ALL_DAY))
+        assertEquals(listOf("00:00-12:00", "11:00-15:00", "21:00-24:00"), Window.PRESETS.map { it.second.format() })
+        Window.PRESETS.forEach { (_, w) -> assertEquals(w, Window.parse(w.format())) }
         val parts = planParts("Upper@07:00-10:00 + Skate")
         assertEquals(listOf(PlanPart("Upper", Window(420, 600)), PlanPart("Skate")), parts)
         assertEquals("Upper@07:00-10:00 + Skate", joinParts(parts))
