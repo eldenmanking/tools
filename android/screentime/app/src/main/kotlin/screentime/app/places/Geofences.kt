@@ -1,0 +1,88 @@
+package screentime.app.places
+
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofencingEvent
+import com.google.android.gms.location.GeofencingRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import screentime.app.Permissions
+import screentime.app.data.Repository
+import screentime.core.Place
+
+/** Registers a geofence per place with Play services; [GeofenceReceiver] records entering and leaving. */
+object Geofences {
+    private const val TAG = "Geofences"
+
+    private fun intent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context, 0, Intent(context, GeofenceReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+    )
+
+    /** Replace the registered geofences with [places]' (enabled ones, and markers). Does nothing without permission. */
+    @SuppressLint("MissingPermission")
+    suspend fun sync(context: Context, places: List<Place>) {
+        if (!Permissions.canUsePlaces(context)) return
+        val client = LocationServices.getGeofencingClient(context)
+        runCatching {
+            client.removeGeofences(intent(context)).await()
+            val fences = places.filter { it.enabled }.map {
+                Geofence.Builder()
+                    .setRequestId(it.id)
+                    .setCircularRegion(it.lat, it.lng, it.radiusM.toFloat())
+                    .setExpirationDuration(Geofence.NEVER_EXPIRE)
+                    .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT)
+                    .build()
+            }
+            if (fences.isNotEmpty()) {
+                val request = GeofencingRequest.Builder()
+                    .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
+                    .addGeofences(fences)
+                    .build()
+                client.addGeofences(request, intent(context)).await()
+            }
+        }.onFailure { Log.w(TAG, "couldn't register geofences", it) }
+    }
+
+    /** Where you are now (lat, lng), or null without location. */
+    @SuppressLint("MissingPermission")
+    suspend fun here(context: Context): Pair<Double, Double>? {
+        if (!Permissions.hasPlayServices(context) || !Permissions.granted(context, screentime.app.Need.LOCATION)) return null
+        return runCatching {
+            LocationServices.getFusedLocationProviderClient(context)
+                .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token).await()
+                ?.let { it.latitude to it.longitude }
+        }.getOrNull()
+    }
+}
+
+/** Records entering and leaving places. */
+class GeofenceReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val event = GeofencingEvent.fromIntent(intent) ?: return
+        if (event.hasError()) return
+        val repo = Repository.get(context)
+        val ids = event.triggeringGeofences.orEmpty().map { it.requestId }
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                when (event.geofenceTransition) {
+                    Geofence.GEOFENCE_TRANSITION_ENTER -> ids.forEach { repo.entered(it) }
+                    Geofence.GEOFENCE_TRANSITION_EXIT -> ids.forEach { repo.exited(it) }
+                }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}

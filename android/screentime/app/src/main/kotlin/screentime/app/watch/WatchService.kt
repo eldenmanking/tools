@@ -1,0 +1,272 @@
+package screentime.app.watch
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import android.view.View
+import android.view.WindowManager
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import screentime.app.GateActivity
+import screentime.app.MainActivity
+import screentime.app.Permissions
+import screentime.app.R
+import screentime.app.data.Repository
+import screentime.app.places.Geofences
+import screentime.core.AppEvent
+import screentime.core.ExtraBalance
+import screentime.core.ForegroundTracker
+import screentime.core.Gate
+import screentime.core.Snapshot
+import screentime.core.allows
+import screentime.core.gateLine
+import screentime.core.gateTitle
+import java.time.ZoneId
+
+/**
+ * The always-on watcher, a foreground service. While the screen is on it polls the usage events
+ * every [POLL_MS], judges the rules afresh, and starts [GateActivity] over any app they lock. It also
+ * meters extra time, applies pending edits when they're due, and keeps the geofences in step with the
+ * places.
+ */
+class WatchService : LifecycleService() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val tracker = ForegroundTracker()
+    private lateinit var usage: UsageStatsManager
+    private lateinit var repo: Repository
+    private lateinit var alwaysAllowed: Set<String>
+    private var anchor: View? = null
+
+    @Volatile private var snapshot: Snapshot? = null
+    private var queriedTo = 0L
+    private var lastTick = 0L
+    private var lastDue = 0L
+    private var shown: Pair<String, String>? = null
+    private var gatedPkg: String? = null
+    private var gatedAt = 0L
+
+    // Extra time is metered here and saved every SAVE_EXTRA_MS; a change from elsewhere (starting
+    // it on the gate) replaces the local copy.
+    private var extra = ExtraBalance()
+    private var extraSeen: ExtraBalance? = null
+    private var extraSavedAt = 0L
+
+    private val tick = object : Runnable {
+        override fun run() {
+            check()
+            handler.postDelayed(this, POLL_MS)
+        }
+    }
+
+    // Poll only while the screen is on: nothing can be opened while it's off.
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            handler.removeCallbacks(tick)
+            lastTick = 0L
+            if (intent.action == Intent.ACTION_SCREEN_ON) handler.post(tick)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        usage = getSystemService(UsageStatsManager::class.java)
+        repo = Repository.get(this)
+        alwaysAllowed = alwaysAllowed()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, "Status", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
+        )
+        startForeground(NOTIFICATION_ID, build("Screen time", "Starting"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        registerReceiver(
+            screen,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            },
+            RECEIVER_NOT_EXPORTED,
+        )
+        addAnchor()
+        lifecycleScope.launch {
+            repo.applyDue()
+            repo.snapshots.collect { s ->
+                snapshot = s
+                if (s.extra != extraSeen) {
+                    extra = s.extra
+                    extraSeen = s.extra
+                }
+            }
+        }
+        // Keep the geofences in step with the places (markers included).
+        lifecycleScope.launch {
+            repo.snapshots.map { it.config.places }.distinctUntilChanged().collect { Geofences.sync(this@WatchService, it) }
+        }
+        // Recent history tells the tracker what is in front right now.
+        queriedTo = System.currentTimeMillis() - LOOKBACK_MS
+        handler.post(tick)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        // Started again from the app, perhaps with location newly granted.
+        lifecycleScope.launch { Geofences.sync(this@WatchService, repo.snapshot().config.places) }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(tick)
+        unregisterReceiver(screen)
+        anchor?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        super.onDestroy()
+    }
+
+    private fun check() {
+        val now = System.currentTimeMillis()
+        val pkg = tracker.update(readEvents(queriedTo, now))
+        queriedTo = now
+        val s = snapshot ?: return
+        val zone = ZoneId.systemDefault()
+        val e = s.evaluate(now, zone)
+        val settings = s.rules(now).settings
+
+        val elapsed = if (lastTick == 0L) 0L else (now - lastTick).coerceIn(0, 2 * POLL_MS)
+        lastTick = now
+        val lockedInFront = pkg != null && !allows(e.gate, pkg, alwaysAllowed, extraCovers = false)
+        meter(settings, now, elapsed, lockedInFront)
+
+        if (now - lastDue > DUE_MS) {
+            lastDue = now
+            lifecycleScope.launch { repo.applyDue(now) }
+        }
+
+        val notice = gateTitle(e.gate).let { t -> if (e.gate is Gate.Locked && extra.covers(settings, now)) "Extra time" else t } to
+            gateLine(e, now, zone)
+        if (notice != shown) {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(notice.first, notice.second))
+            shown = notice
+        }
+
+        if (pkg == null || allows(e.gate, pkg, alwaysAllowed, extra.covers(settings, now))) {
+            gatedPkg = null
+            return
+        }
+        // Once per app coming to the front, and again if it is still there after a while
+        // (the gate was somehow dismissed without leaving the app).
+        if (pkg != gatedPkg || now - gatedAt > REGATE_MS) {
+            gatedPkg = pkg
+            gatedAt = now
+            Log.i(TAG, "gating $pkg")
+            startActivity(
+                Intent(this, GateActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
+        }
+    }
+
+    private fun meter(settings: screentime.core.Settings, now: Long, elapsed: Long, lockedInFront: Boolean) {
+        val next = extra.tick(settings, now, elapsed, lockedInFront)
+        val changedUse = next.inUse != extra.inUse
+        extra = next
+        if (changedUse || (next.spentMs != extraSeen?.spentMs && now - extraSavedAt > SAVE_EXTRA_MS)) {
+            extraSeen = next
+            extraSavedAt = now
+            lifecycleScope.launch { repo.putExtra(next) }
+        }
+    }
+
+    private fun readEvents(from: Long, to: Long): List<AppEvent> {
+        val out = ArrayList<AppEvent>()
+        val events = usage.queryEvents(from, to) ?: return out
+        val e = UsageEvents.Event()
+        while (events.getNextEvent(e)) {
+            val kind = when (e.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> AppEvent.Kind.RESUMED
+                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> AppEvent.Kind.PAUSED
+                else -> continue
+            }
+            out.add(AppEvent(e.timeStamp, e.packageName, e.className ?: "", kind))
+        }
+        return out
+    }
+
+    /**
+     * Android 15 lets an app with "Display over other apps" start an activity from the background
+     * only while it shows an overlay window, so the watcher keeps a 1-pixel one.
+     */
+    private fun addAnchor() {
+        if (!Settings.canDrawOverlays(this)) return
+        val view = View(this)
+        val params = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        )
+        runCatching { getSystemService(WindowManager::class.java).addView(view, params) }
+            .onSuccess { anchor = view }
+            .onFailure { Log.w(TAG, "no overlay anchor; the gate may not open over other apps", it) }
+    }
+
+    private fun build(title: String, text: String): Notification {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_status)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_STATUS)
+            .build()
+    }
+
+    /**
+     * This app, the launcher(s), Settings, the package installer and the phone. Not the permission
+     * controller: a locked app could keep raising its own permission dialog to stay in front.
+     */
+    private fun alwaysAllowed(): Set<String> {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val launchers = packageManager.queryIntentActivities(home, PackageManager.MATCH_ALL).map { it.activityInfo.packageName }
+        return setOf(packageName) + launchers + SYSTEM_ALLOWED
+    }
+
+    companion object {
+        private const val TAG = "ScreenTime"
+        private const val CHANNEL = "status"
+        private const val NOTIFICATION_ID = 1
+        private const val POLL_MS = 1_000L
+        private const val LOOKBACK_MS = 10 * 60_000L
+        private const val REGATE_MS = 5_000L
+        private const val DUE_MS = 60_000L
+        private const val SAVE_EXTRA_MS = 15_000L
+        private val SYSTEM_ALLOWED = setOf(
+            "com.android.settings",
+            "com.android.systemui",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.phone",
+            "com.google.android.dialer", // the Pixel's phone app: emergency calls
+        )
+
+        /** Start the watcher if the permissions it needs are granted. Safe to call repeatedly. */
+        fun start(context: Context) {
+            if (Permissions.canWatch(context)) context.startForegroundService(Intent(context, WatchService::class.java))
+        }
+    }
+}
