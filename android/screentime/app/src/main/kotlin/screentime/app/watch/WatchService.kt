@@ -60,6 +60,7 @@ class WatchService : LifecycleService() {
     private var lastTick = 0L
     private var lastDue = 0L
     private var canSee = true
+    private var lastResync = 0L
     private var shown: Pair<String, String>? = null
     private var gatedPkg: String? = null
     private var frontPkg: String? = null
@@ -87,7 +88,10 @@ class WatchService : LifecycleService() {
         override fun onReceive(context: Context, intent: Intent) {
             handler.removeCallbacks(tick)
             lastTick = 0L
-            if (intent.action == Intent.ACTION_SCREEN_ON) handler.post(tick)
+            if (intent.action == Intent.ACTION_SCREEN_ON) {
+                handler.post(tick)
+                resyncPlaces()
+            }
         }
     }
 
@@ -119,6 +123,18 @@ class WatchService : LifecycleService() {
         // Recent history tells the tracker what is in front right now.
         queriedTo = System.currentTimeMillis() - LOOKBACK_MS
         handler.post(tick)
+    }
+
+    /**
+     * Register the geofences again when the screen comes on, at most every [RESYNC_MS]: each registration
+     * reports whether you're inside or out, which catches a leave Play services was slow to report.
+     */
+    private fun resyncPlaces() {
+        val now = System.currentTimeMillis()
+        val places = snapshot?.config?.places.orEmpty()
+        if (places.isEmpty() || now - lastResync < RESYNC_MS) return
+        lastResync = now
+        lifecycleScope.launch { Geofences.sync(this@WatchService, places) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -320,6 +336,7 @@ class WatchService : LifecycleService() {
         private const val REGATE_MS = 5_000L
         private const val DUE_MS = 60_000L
         private const val SAVE_EXTRA_MS = 15_000L
+        private const val RESYNC_MS = 10 * 60_000L
         private val PERMISSION_CONTROLLERS = setOf("com.google.android.permissioncontroller", "com.android.permissioncontroller")
         private const val ANCHOR_SETTLE_MS = 50L
         private const val ANCHOR_KEEP_MS = 3_000L
