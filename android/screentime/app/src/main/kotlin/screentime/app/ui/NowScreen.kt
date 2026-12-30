@@ -153,7 +153,7 @@ fun NowScreen(
         Section("Extra time") {
             Text(
                 if (state.extraInUse) "In use: ${countdownText(state.extraLeftMs)} left."
-                else "${countdownText(state.extraLeftMs)} left. Use it from the lock screen when an app is locked.",
+                else "${countdownText(state.extraLeftMs)} left. When an app is locked, tap Use extra time on the screen that covers it.",
             )
             state.rechargeText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (state.extraInUse) OutlinedButton(onClick = onStopExtra) { Text("Stop using extra time") }

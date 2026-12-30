@@ -10,6 +10,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
@@ -33,8 +35,17 @@ import java.time.ZoneId
  * a break starting), which brings the app back.
  */
 class GateActivity : ComponentActivity() {
+    /** The locked app's name, from the watcher. */
+    private var blocked by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        blocked = intent.getStringExtra(EXTRA_PACKAGE)?.let { appLabel(this, it) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        blocked = intent.getStringExtra(EXTRA_PACKAGE)?.let { appLabel(this, it) }
         enableEdgeToEdge()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = goHome()
@@ -63,6 +74,7 @@ class GateActivity : ComponentActivity() {
                     GateScreen(
                         GateState(
                             title = gateTitle(gate),
+                            blocked = blocked,
                             line = gateLine(e, now, zone),
                             allowed = gate.allowed.filter { packageManager.getLaunchIntentForPackage(it) != null }
                                 .map { AppEntry(appLabel(this, it), it) }.sortedBy { it.label.lowercase() },
@@ -81,6 +93,11 @@ class GateActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        /** The package of the app the gate covers. */
+        const val EXTRA_PACKAGE = "package"
     }
 
     private fun goHome() {

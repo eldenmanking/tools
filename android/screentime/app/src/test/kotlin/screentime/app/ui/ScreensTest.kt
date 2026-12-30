@@ -129,7 +129,7 @@ class ScreensTest {
         shot {
             GateScreen(
                 GateState(
-                    screentime.core.gateTitle(e.gate), screentime.core.gateLine(e, now, zone),
+                    screentime.core.gateTitle(e.gate), "Video", screentime.core.gateLine(e, now, zone),
                     apps.filter { it.packageName in work.apps }, extraLeftMs = 7 * 60_000, breakText = null, breakStarts = "10:42",
                 ),
                 {}, {}, {}, {},

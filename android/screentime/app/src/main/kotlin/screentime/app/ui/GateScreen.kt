@@ -31,6 +31,8 @@ import screentime.core.countdownText
 /** What the gate shows over a locked app. */
 data class GateState(
     val title: String,
+    /** The locked app's name, when known. */
+    val blocked: String? = null,
     val line: String,
     val allowed: List<AppEntry>,
     val extraLeftMs: Long,
@@ -57,6 +59,7 @@ fun GateScreen(
     ) {
         Text(state.title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 48.dp))
         Text(state.line, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+        state.blocked?.let { Text("$it isn't on the list.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center) }
 
         if (state.allowed.isNotEmpty()) {
             Text("You can still use", style = MaterialTheme.typography.labelLarge)

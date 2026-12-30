@@ -177,7 +177,7 @@ class WatchService : LifecycleService() {
             gatedPkg = pkg
             gatedAt = now
             Log.i(TAG, "gating $pkg")
-            openGate()
+            openGate(pkg)
         }
     }
 
@@ -213,8 +213,8 @@ class WatchService : LifecycleService() {
      * shown first, and dropped again shortly after (while it's up, Android notes that the app is
      * displaying over other apps).
      */
-    private fun openGate() {
-        val gate = Intent(this, GateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    private fun openGate(pkg: String) {
+        val gate = Intent(this, GateActivity::class.java).putExtra(GateActivity.EXTRA_PACKAGE, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         handler.removeCallbacks(dropAnchor)
         val view = anchor ?: addAnchor()
         if (view == null) {
