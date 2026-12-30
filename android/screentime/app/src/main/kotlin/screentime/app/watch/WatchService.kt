@@ -60,16 +60,15 @@ class WatchService : LifecycleService() {
     private var lastTick = 0L
     private var lastDue = 0L
     private var canSee = true
-    private var lastResync = 0L
     private var shown: Pair<String, String>? = null
     private var gatedPkg: String? = null
     private var frontPkg: String? = null
     private var previousPkg: String? = null
     private var gatedAt = 0L
 
-    // Extra time: spent and not yet saved; saved but not yet back in the snapshot; when it was last
-    // saved (spend() stamps lastUsedAt with that time, which tells when the save has landed); whether
-    // a stop is on its way; and when a locked app was last in front.
+    // Extra time: spent and not yet saved; spent in the last save, counted until the snapshot has
+    // surely caught up ([SETTLE_MS] after it); whether that save stops it; and when a locked app was
+    // last in front.
     private var unsaved = 0L
     private var inFlight = 0L
     private var extraSavedAt = 0L
@@ -89,8 +88,8 @@ class WatchService : LifecycleService() {
             handler.removeCallbacks(tick)
             lastTick = 0L
             if (intent.action == Intent.ACTION_SCREEN_ON) {
+                canSee = Permissions.canWatch(context)
                 handler.post(tick)
-                resyncPlaces()
             }
         }
     }
@@ -125,18 +124,6 @@ class WatchService : LifecycleService() {
         handler.post(tick)
     }
 
-    /**
-     * Register the geofences again when the screen comes on, at most every [RESYNC_MS]: each registration
-     * reports whether you're inside or out, which catches a leave Play services was slow to report.
-     */
-    private fun resyncPlaces() {
-        val now = System.currentTimeMillis()
-        val places = snapshot?.config?.places.orEmpty()
-        if (places.isEmpty() || now - lastResync < RESYNC_MS) return
-        lastResync = now
-        lifecycleScope.launch { Geofences.sync(this@WatchService, places) }
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         // Started again from the app, perhaps with location newly granted.
@@ -156,7 +143,9 @@ class WatchService : LifecycleService() {
         val now = System.currentTimeMillis()
         // The clock went back (set by hand): read from a little before now again.
         if (queriedTo > now) queriedTo = now - POLL_MS
-        val pkg = tracker.update(readEvents(queriedTo, now))
+        // Overlap the last window: events are recorded a little after their time, and one missed
+        // would leave the tracker wrong about what's in front.
+        val pkg = tracker.update(readEvents(queriedTo - OVERLAP_MS, now))
         queriedTo = now
         val s = snapshot ?: return
         val zone = ZoneId.systemDefault()
@@ -216,12 +205,13 @@ class WatchService : LifecycleService() {
      * locked app now.
      */
     private fun meter(stored: ExtraBalance, settings: RuleSettings, now: Long, elapsed: Long, lockedInFront: Boolean): Boolean {
-        val landed = (stored.lastUsedAt ?: 0) >= extraSavedAt
-        if (landed) inFlight = 0
+        if (now - extraSavedAt >= SETTLE_MS) {
+            inFlight = 0
+            stopping = false
+        }
         if (!stored.inUse) {
             // Stopped elsewhere (the Now screen): what was used before still counts.
-            if (unsaved > 0) saveExtra(settings, now, stop = false)
-            stopping = false
+            if (unsaved > 0) saveExtra(stored, settings, now, stop = false)
             return false
         }
         if (stopping) return false
@@ -232,20 +222,30 @@ class WatchService : LifecycleService() {
         val left = stored.remainingMs(settings, now) - inFlight - unsaved
         val idle = now - maxOf(lockedAt, stored.lastUsedAt ?: 0) >= ExtraBalance.IDLE_MS
         if (left <= 0 || idle) {
-            saveExtra(settings, now, stop = true)
+            saveExtra(stored, settings, now, stop = true)
             return false
         }
-        if (unsaved > 0 && now - extraSavedAt >= SAVE_EXTRA_MS) saveExtra(settings, now, stop = false)
+        if (unsaved > 0 && now - extraSavedAt >= SAVE_EXTRA_MS) saveExtra(stored, settings, now, stop = false)
         return true
     }
 
-    private fun saveExtra(settings: RuleSettings, now: Long, stop: Boolean) {
+    /**
+     * Add what was spent to the stored balance, and stop it if [stop], unless it was started again since
+     * [seen] (a newer start from the gate wins).
+     */
+    private fun saveExtra(seen: ExtraBalance, settings: RuleSettings, now: Long, stop: Boolean) {
         val spent = unsaved
         unsaved = 0
-        inFlight += spent
+        inFlight = spent
         extraSavedAt = now
         stopping = stop
-        lifecycleScope.launch { repo.updateExtra { b -> b.spend(settings, now, spent).let { if (stop) it.stop() else it } } }
+        val seenStart = seen.lastUsedAt ?: 0
+        lifecycleScope.launch {
+            repo.updateExtra { b ->
+                val startedSince = (b.lastUsedAt ?: 0) > seenStart
+                b.spend(settings, now, spent).let { if (stop && !startedSince) it.stop() else it }
+            }
+        }
     }
 
     private fun readEvents(from: Long, to: Long): List<AppEvent> {
@@ -336,7 +336,8 @@ class WatchService : LifecycleService() {
         private const val REGATE_MS = 5_000L
         private const val DUE_MS = 60_000L
         private const val SAVE_EXTRA_MS = 15_000L
-        private const val RESYNC_MS = 10 * 60_000L
+        private const val SETTLE_MS = 2_000L
+        private const val OVERLAP_MS = 5_000L
         private val PERMISSION_CONTROLLERS = setOf("com.google.android.permissioncontroller", "com.android.permissioncontroller")
         private const val ANCHOR_SETTLE_MS = 50L
         private const val ANCHOR_KEEP_MS = 3_000L

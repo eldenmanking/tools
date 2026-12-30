@@ -70,5 +70,16 @@ class ForegroundTrackerTest {
         t.update(listOf(ev(1, "com.example.notes", AppEvent.Kind.RESUMED)))
         assertEquals("com.example.notes", t.update(listOf(ev(2, "com.example.notes", AppEvent.Kind.PAUSED))))
     }
-}
 
+    @Test
+    fun overlappingBatchesDontBringBackStaleResumes() {
+        val t = ForegroundTracker()
+        assertEquals("a", t.update(listOf(ev(1, "a", AppEvent.Kind.RESUMED))))
+        assertEquals("b", t.update(listOf(ev(1, "a", AppEvent.Kind.RESUMED), ev(2, "a", AppEvent.Kind.PAUSED), ev(3, "b", AppEvent.Kind.RESUMED))))
+        // The same events again, with a late one: a's old resume doesn't come back.
+        assertEquals("b", t.update(listOf(ev(1, "a", AppEvent.Kind.RESUMED), ev(2, "a", AppEvent.Kind.PAUSED), ev(3, "b", AppEvent.Kind.RESUMED))))
+        // A late pause older than a newer resume of the same activity doesn't end it.
+        assertEquals("a", t.update(listOf(ev(10, "a", AppEvent.Kind.RESUMED))))
+        assertEquals("a", t.update(listOf(ev(5, "a", AppEvent.Kind.PAUSED))))
+    }
+}
