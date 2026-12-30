@@ -46,7 +46,7 @@ data class ExtraBalance(
     /** [ms] used up to [now] (starting the recharge window); no longer in use once none is left. */
     fun spend(s: Settings, now: Long, ms: Long): ExtraBalance {
         val b = current(s, now)
-        if (ms <= 0) return b
+        if (ms <= 0) return if (b.inUse && b.spentMs >= s.extraMs) b.stop() else b
         val spent = (b.spentMs + ms).coerceAtMost(s.extraMs)
         val next = b.copy(spentMs = spent, windowStartedAt = b.windowStartedAt ?: (now - ms), lastUsedAt = now)
         return if (spent >= s.extraMs) next.stop() else next

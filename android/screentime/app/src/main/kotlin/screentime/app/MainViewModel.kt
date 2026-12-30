@@ -88,7 +88,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val now = System.currentTimeMillis()
             val s = repo.snapshot()
             // At a place: until you leave it (a copy of its circle); anywhere else, until you leave where you are now.
-            here = s.rules(now).places.firstOrNull { p -> p.enabled && s.presence[p.id]?.there(now) == true }
+            here = s.rules(now).places.firstOrNull { p -> p.enabled && s.presence[p.id]?.let { it.exitedAt == null && it.there(now) } == true }
                 ?.let { Repository.Circle(it.lat, it.lng, it.radiusM) }
                 ?: Geofences.here(getApplication())?.let { Repository.Circle(it.first, it.second) }
             if (here == null) {

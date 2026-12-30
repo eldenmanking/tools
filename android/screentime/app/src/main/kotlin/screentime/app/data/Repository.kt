@@ -141,7 +141,12 @@ class Repository private constructor(private val db: Db) {
         lock.withLock {
             db.withTransaction {
                 val marker = here?.let { Place(newId(), "Here", it.lat, it.lng, radiusM = it.radiusM, action = null, graceMin = 0) }
-                marker?.let { write(Change.PutPlace(it), now) }
+                marker?.let {
+                    write(Change.PutPlace(it), now)
+                    // You're at its centre (or inside the place it copies): a first report of "outside" from a
+                    // poor fix then only ends the lock after the debounce, and is undone by entering again.
+                    state.put(Presence.entered(it.id, now).toRow())
+                }
                 state.put(lockNow(newId(), allowlistId, length, now, zone, marker?.id).toRow(now))
             }
         }

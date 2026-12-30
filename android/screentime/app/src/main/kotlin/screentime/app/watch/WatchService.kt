@@ -65,9 +65,13 @@ class WatchService : LifecycleService() {
     private var previousPkg: String? = null
     private var gatedAt = 0L
 
-    // Extra time spent since it was last saved (every SAVE_EXTRA_MS), and when a locked app was last in front.
+    // Extra time: spent and not yet saved; saved but not yet back in the snapshot; when it was last
+    // saved (spend() stamps lastUsedAt with that time, which tells when the save has landed); whether
+    // a stop is on its way; and when a locked app was last in front.
     private var unsaved = 0L
+    private var inFlight = 0L
     private var extraSavedAt = 0L
+    private var stopping = false
     private var lockedAt = 0L
 
     private val tick = object : Runnable {
@@ -186,26 +190,40 @@ class WatchService : LifecycleService() {
     /**
      * Count extra time used while a locked app is in front, save it every [SAVE_EXTRA_MS] (adding to what's
      * stored, so a start from the gate isn't overwritten), and stop it when it runs out or after a minute
-     * away. Returns whether it covers a locked app now.
+     * away. Until a save shows up in [stored], what it spent still counts. Returns whether it covers a
+     * locked app now.
      */
     private fun meter(stored: ExtraBalance, settings: RuleSettings, now: Long, elapsed: Long, lockedInFront: Boolean): Boolean {
+        val landed = (stored.lastUsedAt ?: 0) >= extraSavedAt
+        if (landed) inFlight = 0
         if (!stored.inUse) {
-            unsaved = 0
+            // Stopped elsewhere (the Now screen): what was used before still counts.
+            if (unsaved > 0) saveExtra(settings, now, stop = false)
+            stopping = false
             return false
         }
+        if (stopping) return false
         if (lockedInFront) {
             unsaved += elapsed
             lockedAt = now
         }
-        val left = stored.remainingMs(settings, now) - unsaved
+        val left = stored.remainingMs(settings, now) - inFlight - unsaved
         val idle = now - maxOf(lockedAt, stored.lastUsedAt ?: 0) >= ExtraBalance.IDLE_MS
-        if (left <= 0 || idle || (unsaved > 0 && now - extraSavedAt >= SAVE_EXTRA_MS)) {
-            val spent = unsaved
-            unsaved = 0
-            extraSavedAt = now
-            lifecycleScope.launch { repo.updateExtra { b -> b.spend(settings, now, spent).let { if (idle) it.stop() else it } } }
+        if (left <= 0 || idle) {
+            saveExtra(settings, now, stop = true)
+            return false
         }
-        return left > 0 && !idle
+        if (unsaved > 0 && now - extraSavedAt >= SAVE_EXTRA_MS) saveExtra(settings, now, stop = false)
+        return true
+    }
+
+    private fun saveExtra(settings: RuleSettings, now: Long, stop: Boolean) {
+        val spent = unsaved
+        unsaved = 0
+        inFlight += spent
+        extraSavedAt = now
+        stopping = stop
+        lifecycleScope.launch { repo.updateExtra { b -> b.spend(settings, now, spent).let { if (stop) it.stop() else it } } }
     }
 
     private fun readEvents(from: Long, to: Long): List<AppEvent> {

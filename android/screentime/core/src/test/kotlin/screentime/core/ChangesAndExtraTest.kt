@@ -123,6 +123,8 @@ class ExtraTest {
         assertTrue(used.idle(at("10:05") + 59_000).inUse)
         assertFalse(used.idle(at("10:06")).inUse)
         assertFalse(b.spend(s, at("10:20"), 15 * MIN).inUse)
+        // In use with nothing left (the allowance was lowered): spending nothing stops it.
+        assertFalse(used.spend(s.copy(extraMinutes = 1), at("10:06"), 0).inUse)
     }
 
     @Test
