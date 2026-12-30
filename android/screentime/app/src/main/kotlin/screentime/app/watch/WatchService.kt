@@ -137,6 +137,8 @@ class WatchService : LifecycleService() {
 
     private fun check() {
         val now = System.currentTimeMillis()
+        // The clock went back (set by hand): read from a little before now again.
+        if (queriedTo > now) queriedTo = now - POLL_MS
         val pkg = tracker.update(readEvents(queriedTo, now))
         queriedTo = now
         val s = snapshot ?: return
@@ -151,7 +153,11 @@ class WatchService : LifecycleService() {
 
         if (now - lastDue > DUE_MS) {
             lastDue = now
-            lifecycleScope.launch { repo.applyDue(now) }
+            lifecycleScope.launch {
+                repo.applyDue(now)
+                // Registering failed (e.g. location accuracy off): try again.
+                if (Geofences.error.value != null) Geofences.sync(this@WatchService, repo.snapshot().config.places)
+            }
         }
 
         val notice = gateTitle(e.gate).let { t -> if (e.gate is Gate.Locked && extra.covers(settings, now)) "Extra time" else t } to
@@ -237,7 +243,8 @@ class WatchService : LifecycleService() {
     }
 
     /**
-     * This app, the launcher(s), Settings, the package installer and the phone. Not the permission
+     * This app, the launcher(s), Settings, the package installer, the phone and screens other apps
+     * open (sign-in, share sheet, photo picker). Not the permission
      * controller: a locked app could keep raising its own permission dialog to stay in front.
      */
     private fun alwaysAllowed(): Set<String> {
@@ -262,6 +269,11 @@ class WatchService : LifecycleService() {
             "com.google.android.packageinstaller",
             "com.android.phone",
             "com.google.android.dialer", // the Pixel's phone app: emergency calls
+            // Screens other apps open: Google sign-in and account pickers, the share sheet, the photo picker.
+            "com.google.android.gms",
+            "com.android.intentresolver",
+            "com.google.android.providers.media.module",
+            "com.android.providers.media.module",
         )
 
         /** Start the watcher if the permissions it needs are granted. Safe to call repeatedly. */

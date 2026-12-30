@@ -34,7 +34,7 @@ import screentime.core.Pending
 import screentime.core.Session
 import screentime.core.Snapshot
 import screentime.core.changeText
-import screentime.core.durationText
+import screentime.core.countdownText
 import screentime.core.gateLine
 import screentime.core.gateTitle
 import screentime.core.whenText
@@ -152,8 +152,8 @@ fun NowScreen(
 
         Section("Extra time") {
             Text(
-                if (state.extraInUse) "In use: ${durationText(state.extraLeftMs)} left."
-                else "${durationText(state.extraLeftMs)} left. Use it from the lock screen when an app is locked.",
+                if (state.extraInUse) "In use: ${countdownText(state.extraLeftMs)} left."
+                else "${countdownText(state.extraLeftMs)} left. Use it from the lock screen when an app is locked.",
             )
             state.rechargeText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (state.extraInUse) OutlinedButton(onClick = onStopExtra) { Text("Stop using extra time") }

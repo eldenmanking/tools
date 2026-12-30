@@ -63,6 +63,8 @@ fun RulesScreen(
     onEditSchedule: (String?) -> Unit,
     onEditPlace: (String?) -> Unit,
     modifier: Modifier = Modifier,
+    /** Why the places that exist aren't being watched right now, e.g. location accuracy is off. */
+    placesError: String? = null,
 ) {
     fun listName(id: String?) = lists.firstOrNull { it.id == id }?.name ?: "no list"
     LazyColumn(modifier) {
@@ -89,6 +91,11 @@ fun RulesScreen(
             Header("Places") { TextButton(onClick = { onEditPlace(null) }, enabled = placesNote == null) { Text("Add") } }
         }
         placesNote?.let { item { Empty(it) } }
+        if (placesNote == null) placesError?.let {
+            item {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+        }
         val named = places.filter { it.action != null }
         if (named.isEmpty() && placesNote == null) item { Empty("Lock or open apps while you're somewhere, e.g. the office.") }
         items(named, key = { it.id }) { p ->
@@ -179,7 +186,7 @@ fun ScheduleEditor(schedule: Schedule, lists: List<Allowlist>, isNew: Boolean, o
         }
         LooseningNote()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onSave(s) }, enabled = s.name.isNotBlank() && s.days.isNotEmpty()) { Text("Save") }
+            Button(onClick = { onSave(s.copy(name = s.name.trim())) }, enabled = s.name.isNotBlank() && s.days.isNotEmpty()) { Text("Save") }
             if (!isNew) OutlinedButton(onClick = onDelete) { Text("Delete") }
         }
     }
@@ -269,7 +276,7 @@ fun PlaceEditor(
         val la = lat.toDoubleOrNull()?.takeIf { it in -90.0..90.0 }
         val ln = lng.toDoubleOrNull()?.takeIf { it in -180.0..180.0 }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onSave(p.copy(lat = la!!, lng = ln!!)) }, enabled = p.name.isNotBlank() && la != null && ln != null) { Text("Save") }
+            Button(onClick = { onSave(p.copy(name = p.name.trim(), lat = la!!, lng = ln!!)) }, enabled = p.name.isNotBlank() && la != null && ln != null) { Text("Save") }
             if (!isNew) OutlinedButton(onClick = onDelete) { Text("Delete") }
         }
     }

@@ -61,6 +61,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         WatchService.start(getApplication())
     }
 
+    /** Why the geofences couldn't be registered, if they couldn't. */
+    val placesError: StateFlow<String?> = Geofences.error
+
     val canUsePlaces: Boolean get() = Permissions.canUsePlaces(getApplication())
 
     /** Why places can't be used, or null when they can. */

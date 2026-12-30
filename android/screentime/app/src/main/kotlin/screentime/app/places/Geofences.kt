@@ -6,7 +6,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofenceStatusCodes
 import com.google.android.gms.location.GeofencingEvent
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
@@ -14,6 +16,7 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import screentime.app.Permissions
@@ -23,6 +26,9 @@ import screentime.core.Place
 /** Registers a geofence per place with Play services; [GeofenceReceiver] records entering and leaving. */
 object Geofences {
     private const val TAG = "Geofences"
+
+    /** Why registering the geofences last failed, for the Rules screen; null when it worked. */
+    val error = MutableStateFlow<String?>(null)
 
     private fun intent(context: Context): PendingIntent = PendingIntent.getBroadcast(
         context, 0, Intent(context, GeofenceReceiver::class.java),
@@ -51,7 +57,14 @@ object Geofences {
                     .build()
                 client.addGeofences(request, intent(context)).await()
             }
-        }.onFailure { Log.w(TAG, "couldn't register geofences", it) }
+        }.onSuccess { error.value = null }.onFailure {
+            Log.w(TAG, "couldn't register geofences", it)
+            error.value = if ((it as? ApiException)?.statusCode == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) {
+                "Places aren't working: turn on Google Location Accuracy (Settings > Location > Location services)."
+            } else {
+                "Places aren't working right now; trying again."
+            }
+        }
     }
 
     /** Where you are now (lat, lng), or null without location. */

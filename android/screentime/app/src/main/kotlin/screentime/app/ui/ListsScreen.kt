@@ -75,7 +75,7 @@ fun ListEditor(
                 Text("${l.apps.size} apps allowed. Adding apps takes effect half an hour after you save; removing them applies at once.",
                     style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onSave(l) }, enabled = l.name.isNotBlank()) { Text("Save") }
+                    Button(onClick = { onSave(l.copy(name = l.name.trim())) }, enabled = l.name.isNotBlank()) { Text("Save") }
                     if (!isNew) OutlinedButton(onClick = onDelete, enabled = inUse == null) { Text("Delete") }
                 }
                 inUse?.let { Text("Used by $it, so it can't be deleted.", style = MaterialTheme.typography.bodySmall) }

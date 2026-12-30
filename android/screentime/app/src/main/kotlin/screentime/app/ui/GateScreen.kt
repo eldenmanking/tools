@@ -26,7 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import screentime.app.data.AppEntry
-import screentime.core.durationText
+import screentime.core.countdownText
 
 /** What the gate shows over a locked app. */
 data class GateState(
@@ -74,7 +74,7 @@ fun GateScreen(
         }
 
         Button(onClick = onExtra, enabled = state.extraLeftMs > 0, modifier = Modifier.fillMaxWidth()) {
-            Text(if (state.extraLeftMs > 0) "Use extra time (${durationText(state.extraLeftMs)} left)" else "No extra time left")
+            Text(if (state.extraLeftMs > 0) "Use extra time (${countdownText(state.extraLeftMs)} left)" else "No extra time left")
         }
         when {
             state.breakText != null -> Text(state.breakText, style = MaterialTheme.typography.bodyMedium)

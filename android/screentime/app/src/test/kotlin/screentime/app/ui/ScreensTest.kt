@@ -78,6 +78,16 @@ class ScreensTest {
     }
 
     @Test
+    fun rulesWithPlacesError() {
+        shot {
+            RulesScreen(
+                config.schedules, config.places, config.allowlists, null, emptySet(), {}, {}, {}, {},
+                placesError = "Places aren't working: turn on Google Location Accuracy (Settings > Location > Location services).",
+            )
+        }
+    }
+
+    @Test
     fun rulesWithoutPlaces() {
         shot { RulesScreen(config.schedules, emptyList(), config.allowlists, "To use places, allow location all the time in Settings.", emptySet(), {}, {}, {}, {}) }
     }

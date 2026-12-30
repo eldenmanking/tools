@@ -82,6 +82,7 @@ private fun App(vm: MainViewModel) {
     val now by vm.now.collectAsStateWithLifecycle()
     val apps by vm.apps.collectAsStateWithLifecycle()
     val missing by vm.missing.collectAsStateWithLifecycle()
+    val placesError by vm.placesError.collectAsStateWithLifecycle()
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -132,7 +133,8 @@ private fun App(vm: MainViewModel) {
         NavHost(nav, startDestination = Tab.NOW.route, modifier = Modifier.padding(padding)) {
             composable(Tab.NOW.route) {
                 NowScreen(
-                    nowState(s, now, vm.zone, vm.canUsePlaces),
+                    // "Until I leave" needs working geofences, or the lock would only end when ended early.
+                    nowState(s, now, vm.zone, vm.canUsePlaces && placesError == null),
                     onLock = vm::lockNow,
                     onBreak = vm::takeBreak,
                     onEndLock = vm::endEarly,
@@ -148,6 +150,7 @@ private fun App(vm: MainViewModel) {
                     onTogglePlace = { vm.save(Change.PutPlace(it)) },
                     onEditSchedule = { nav.navigate("schedule/${it ?: NEW}") },
                     onEditPlace = { nav.navigate("place/${it ?: NEW}") },
+                    placesError = placesError,
                 )
             }
             composable(Tab.LISTS.route) {

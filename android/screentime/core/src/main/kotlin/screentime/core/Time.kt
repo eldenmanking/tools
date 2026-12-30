@@ -27,10 +27,8 @@ fun spanText(start: Int, end: Int): String = if (start == end) "all day" else "$
 fun endOfDay(t: Long, zone: ZoneId): Long =
     Instant.ofEpochMilli(t).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
-/** "45 s", "7 min", "1 h 30 min". */
-fun durationText(ms: Long): String {
-    val s = (ms + 999) / 1000
-    if (s < 60) return "$s s"
-    val min = (s + 59) / 60
-    return if (min < 60) "$min min" else "${min / 60} h" + (min % 60).let { if (it > 0) " $it min" else "" }
+/** A countdown, "9:37" or "1:05:00", rounded down to the second. */
+fun countdownText(ms: Long): String {
+    val s = ms.coerceAtLeast(0) / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }

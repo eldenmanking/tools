@@ -131,10 +131,10 @@ class ExtraTest {
 
     @Test
     fun text() {
-        assertEquals("7 min", durationText(7 * MIN))
-        assertEquals("45 s", durationText(45_000))
-        assertEquals("1 h 30 min", durationText(90 * MIN))
-        assertEquals("2 h", durationText(120 * MIN))
+        assertEquals("7:00", countdownText(7 * MIN))
+        assertEquals("0:45", countdownText(45_999))
+        assertEquals("1:30:00", countdownText(90 * MIN))
+        assertEquals("0:00", countdownText(-5))
         assertEquals("22:00–7:00", spanText(22 * 60, 7 * 60))
         assertEquals("all day", spanText(0, 0))
         assertEquals("0:00", clockText(MINUTES_PER_DAY))
@@ -158,6 +158,8 @@ class TextTest {
     @Test
     fun whenAndDays() {
         assertEquals("tomorrow 9:00", whenText(at("09:00", 1), at("10:00"), zone))
+        assertEquals("midnight", whenText(at("00:00", 1), at("10:00"), zone))
+        assertEquals("tomorrow 0:30", whenText(at("00:30", 1), at("10:00"), zone))
         assertEquals("Weekdays", daysText((1..5).toSet()))
         assertEquals("Every day", daysText((1..7).toSet()))
     }

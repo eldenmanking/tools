@@ -31,13 +31,15 @@ fun gateLine(e: Evaluation, now: Long, zone: ZoneId): String = listOfNotNull(
     e.nextBreak?.takeIf { it.startsAt != e.changesAt }?.let { "break at ${whenText(it.startsAt, now, zone)}" },
 ).joinToString(" · ")
 
-/** [t] as "17:00" today, "tomorrow 9:00", or "Mon 9:00" within the week. */
+/** [t] as "17:00" today, "midnight" tonight, "tomorrow 9:00", or "Mon 9:00" within the week. */
 fun whenText(t: Long, now: Long, zone: ZoneId): String {
-    val day = Instant.ofEpochMilli(t).atZone(zone).toLocalDate()
+    val at = Instant.ofEpochMilli(t).atZone(zone)
+    val day = at.toLocalDate()
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     val clock = clockText(t, zone)
     return when {
         day == today -> clock
+        day == today.plusDays(1) && at.toLocalTime() == java.time.LocalTime.MIDNIGHT -> "midnight"
         day == today.plusDays(1) -> "tomorrow $clock"
         else -> day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) + " $clock"
     }
