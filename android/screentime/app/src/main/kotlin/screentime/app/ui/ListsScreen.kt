@@ -45,7 +45,7 @@ fun ListsScreen(lists: List<Allowlist>, pendingKeys: Set<String>, onEdit: (Strin
             ListItem(
                 headlineContent = { Text(l.name) },
                 supportingContent = {
-                    Text(listOfNotNull("${l.apps.size} apps", "waiting".takeIf { "allowlist:${l.id}" in pendingKeys }).joinToString(" · "))
+                    Text(listOfNotNull(appsText(l.apps.size), "waiting".takeIf { "allowlist:${l.id}" in pendingKeys }).joinToString(" · "))
                 },
                 modifier = Modifier.clickableRow { onEdit(l.id) },
             )
@@ -72,7 +72,7 @@ fun ListEditor(
         item {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(l.name, { l = l.copy(name = it) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("${l.apps.size} apps allowed. Adding apps takes effect half an hour after you save; removing them applies at once.",
+                Text("${appsText(l.apps.size)} allowed. Adding apps takes effect half an hour after you save; removing them applies at once.",
                     style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onSave(l.copy(name = l.name.trim())) }, enabled = l.name.isNotBlank()) { Text("Save") }
@@ -93,3 +93,6 @@ fun ListEditor(
         }
     }
 }
+
+/** "1 app", "3 apps". */
+internal fun appsText(n: Int) = if (n == 1) "1 app" else "$n apps"
