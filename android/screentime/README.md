@@ -53,9 +53,19 @@ A list that's been deleted allows nothing, so a broken rule fails closed.
 A waiting edit is stored as a `Pending` with the time it takes effect. The engine reads the rules with the due ones applied, so nothing needs an alarm; the watcher writes them into the rules once a minute. A new edit to the same thing replaces a waiting one.
 
 ## How it locks apps
-`WatchService` is a foreground service. While the screen is on it reads the usage events every second (Usage access), works out the app in front, judges the rules, and starts `GateActivity` over an app they lock (Display over other apps). Since Android 15 an app may start an activity from the background only while it shows an overlay window, so the watcher keeps a 1-pixel one.
+`WatchService` is a foreground service. While the screen is on it reads the usage events every second (Usage access), works out the app in front, judges the rules, and starts `GateActivity` over an app they lock (Display over other apps). Since Android 15 an app may start an activity from the background only while it shows an overlay window, so the watcher shows a 1-pixel one just before opening the gate and drops it 3 seconds later.
 
-Places use Play services geofences, registered again at boot and whenever the places change. They need location "Allow all the time". On a device without Play services, places and "until I leave" are hidden and the rest works.
+Never locked: the launcher, Settings, the phone, the package installer, this app, and screens other apps open (Google sign-in and account pickers, the share sheet, the photo picker). The permission dialog is let through only over this app, so a locked app can't keep raising its own to stay in front.
+
+Places use Play services geofences, registered again at boot and whenever the places change. They need location "Allow all the time" and Google Location Accuracy (Settings > Location > Location services); without it registering fails, the Rules screen says so, the watcher retries each minute, and "until I leave" is hidden. On a device without Play services, places and "until I leave" are hidden and the rest works.
+
+### Tested
+On emulators (Android 13 and Android 16, Pixel-sized): locking and the gate (it covers a locked app within about a second, also from the background on Android 16), allowed apps, extra time (metered while a locked app is in front, stops after a minute away), breaks (from the Now screen and the gate, which closes itself when the break starts), ending a lock early, a lock until the end of the day across midnight, schedules and their editor, the 30-minute wait on loosening edits and cancelling one, the default lock, arriving at a place and its grace period, the in-app permission requests, dark mode, and the watcher coming back after a reboot, an update and its process being killed. Not tested: leaving a place (the emulator's geofences don't report exits), so check that on the phone.
+
+### Limits
+- Force-stopping the app (App info > Force stop) stops the watcher until the app is opened again. Uninstalling removes it.
+- Only the app in front is checked: a locked app in split screen beside an allowed one, or in picture-in-picture, isn't covered.
+- Changing the phone's clock moves every time-based rule with it.
 
 ## Storage, and syncing later
 Room (`data/Db.kt`) holds the lists, schedules, places, settings, sessions, presence at places, extra time and pending edits. Every write goes through `Repository`, which is where a sync with a remote would hook in. The rows a sync would exchange (lists, schedules, places, settings, sessions) have UUID ids, an `updatedAt` and a `deletedAt` tombstone instead of being deleted. Presence, extra time and pending edits are the device's own.
@@ -82,4 +92,4 @@ Open the app and allow, from Settings:
 - Notifications, unrestricted battery (so Android doesn't stop the watcher).
 - Location, then location all the time, for places and "until I leave".
 
-Then make a list, and a schedule or a place that uses it.
+Then make a list, and a schedule or a place that uses it. For places, also make sure Google Location Accuracy is on (Settings > Location > Location services).
