@@ -48,7 +48,7 @@ data class NowState(
     val title: String,
     val line: String,
     val locked: Boolean,
-    /** The running lock you started, with when it ends ("17:00", "when you leave") and whether you asked to end it. */
+    /** The running lock you started, with when it ends ("17:00", "you leave here") and whether you asked to end it. */
     val lock: Session? = null,
     val lockEnds: String? = null,
     val endRequested: Boolean = false,
@@ -76,7 +76,7 @@ fun nowState(s: Snapshot, now: Long, zone: ZoneId, canUntilLeave: Boolean): NowS
         line = gateLine(e, now, zone),
         locked = e.gate is Gate.Locked && !extraCovers,
         lock = lock,
-        lockEnds = lock?.endAt(s.presence)?.let { whenText(it, now, zone) } ?: lock?.let { "when you leave" },
+        lockEnds = lock?.endAt(s.presence)?.let { whenText(it, now, zone) } ?: lock?.let { "you leave here" },
         endRequested = lock?.endRequestedAt != null,
         breakSession = brk,
         breakText = brk?.let {
