@@ -59,6 +59,7 @@ class WatchService : LifecycleService() {
     private var queriedTo = 0L
     private var lastTick = 0L
     private var lastDue = 0L
+    private var canSee = true
     private var shown: Pair<String, String>? = null
     private var gatedPkg: String? = null
     private var frontPkg: String? = null
@@ -159,6 +160,7 @@ class WatchService : LifecycleService() {
 
         if (now - lastDue > DUE_MS) {
             lastDue = now
+            canSee = Permissions.canWatch(this)
             lifecycleScope.launch {
                 repo.applyDue(now)
                 // Registering failed (e.g. location accuracy off): try again.
@@ -166,8 +168,12 @@ class WatchService : LifecycleService() {
             }
         }
 
-        val notice = gateTitle(e.gate).let { t -> if (e.gate is Gate.Locked && extraCovers) "Extra time" else t } to
-            gateLine(e, now, zone)
+        val notice = if (!canSee) {
+            // Without usage access the events stop coming and nothing would be locked.
+            "Not locking apps" to "Open Screen time and allow Usage access and Display over other apps."
+        } else {
+            gateTitle(e.gate).let { t -> if (e.gate is Gate.Locked && extraCovers) "Extra time" else t } to gateLine(e, now, zone)
+        }
         if (notice != shown) {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(notice.first, notice.second))
             shown = notice
