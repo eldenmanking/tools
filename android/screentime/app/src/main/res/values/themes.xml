@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window behind Compose; Compose draws the Material 3 theme itself (ui/Theme.kt). -->
+    <style name="Theme.ScreenTime" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- The gate: no window animation, so it covers the locked app at once. -->
+    <style name="Theme.ScreenTime.Gate">
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>
