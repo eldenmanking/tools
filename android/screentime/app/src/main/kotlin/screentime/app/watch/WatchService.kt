@@ -60,6 +60,8 @@ class WatchService : LifecycleService() {
     private var lastDue = 0L
     private var shown: Pair<String, String>? = null
     private var gatedPkg: String? = null
+    private var frontPkg: String? = null
+    private var previousPkg: String? = null
     private var gatedAt = 0L
 
     // Extra time is metered here and saved every SAVE_EXTRA_MS; a change from elsewhere (starting
@@ -148,7 +150,13 @@ class WatchService : LifecycleService() {
 
         val elapsed = if (lastTick == 0L) 0L else (now - lastTick).coerceIn(0, 2 * POLL_MS)
         lastTick = now
-        val lockedInFront = pkg != null && !allows(e.gate, pkg, alwaysAllowed, extraCovers = false)
+        if (pkg != frontPkg) {
+            previousPkg = frontPkg
+            frontPkg = pkg
+        }
+        // The permission dialog, only over this app: a locked app could keep raising its own to stay in front.
+        val allowed = if (pkg != null && pkg in PERMISSION_CONTROLLERS && previousPkg == packageName) alwaysAllowed + pkg else alwaysAllowed
+        val lockedInFront = pkg != null && !allows(e.gate, pkg, allowed, extraCovers = false)
         meter(settings, now, elapsed, lockedInFront)
 
         if (now - lastDue > DUE_MS) {
@@ -167,7 +175,7 @@ class WatchService : LifecycleService() {
             shown = notice
         }
 
-        if (pkg == null || allows(e.gate, pkg, alwaysAllowed, extra.covers(settings, now))) {
+        if (pkg == null || allows(e.gate, pkg, allowed, extra.covers(settings, now))) {
             gatedPkg = null
             return
         }
@@ -262,8 +270,8 @@ class WatchService : LifecycleService() {
 
     /**
      * This app, the launcher(s), Settings, the package installer, the phone and screens other apps
-     * open (sign-in, share sheet, photo picker). Not the permission
-     * controller: a locked app could keep raising its own permission dialog to stay in front.
+     * open (sign-in, share sheet, photo picker). The permission controller only over this app
+     * ([PERMISSION_CONTROLLERS]): a locked app could keep raising its own permission dialog to stay in front.
      */
     private fun alwaysAllowed(): Set<String> {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -280,6 +288,7 @@ class WatchService : LifecycleService() {
         private const val REGATE_MS = 5_000L
         private const val DUE_MS = 60_000L
         private const val SAVE_EXTRA_MS = 15_000L
+        private val PERMISSION_CONTROLLERS = setOf("com.google.android.permissioncontroller", "com.android.permissioncontroller")
         private const val ANCHOR_SETTLE_MS = 50L
         private const val ANCHOR_KEEP_MS = 3_000L
         private val SYSTEM_ALLOWED = setOf(
