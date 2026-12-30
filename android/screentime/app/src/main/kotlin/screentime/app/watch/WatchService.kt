@@ -101,7 +101,6 @@ class WatchService : LifecycleService() {
             },
             RECEIVER_NOT_EXPORTED,
         )
-        addAnchor()
         lifecycleScope.launch {
             repo.applyDue()
             repo.snapshots.collect { s ->
@@ -131,7 +130,8 @@ class WatchService : LifecycleService() {
     override fun onDestroy() {
         handler.removeCallbacks(tick)
         unregisterReceiver(screen)
-        anchor?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        handler.removeCallbacks(dropAnchor)
+        dropAnchor.run()
         super.onDestroy()
     }
 
@@ -177,10 +177,7 @@ class WatchService : LifecycleService() {
             gatedPkg = pkg
             gatedAt = now
             Log.i(TAG, "gating $pkg")
-            startActivity(
-                Intent(this, GateActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            )
+            openGate()
         }
     }
 
@@ -211,11 +208,31 @@ class WatchService : LifecycleService() {
     }
 
     /**
-     * Android 15 lets an app with "Display over other apps" start an activity from the background
-     * only while it shows an overlay window, so the watcher keeps a 1-pixel one.
+     * Start [GateActivity] over the app in front. Android 15 lets an app with "Display over other apps"
+     * start an activity from the background only while it shows an overlay window, so a 1-pixel one is
+     * shown first, and dropped again shortly after (while it's up, Android notes that the app is
+     * displaying over other apps).
      */
-    private fun addAnchor() {
-        if (!Settings.canDrawOverlays(this)) return
+    private fun openGate() {
+        val gate = Intent(this, GateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        handler.removeCallbacks(dropAnchor)
+        val view = anchor ?: addAnchor()
+        if (view == null) {
+            startActivity(gate)
+            return
+        }
+        // Once the window has been drawn, it counts as visible.
+        view.post { handler.postDelayed({ startActivity(gate) }, ANCHOR_SETTLE_MS) }
+        handler.postDelayed(dropAnchor, ANCHOR_KEEP_MS)
+    }
+
+    private val dropAnchor = Runnable {
+        anchor?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
+        anchor = null
+    }
+
+    private fun addAnchor(): View? {
+        if (!Settings.canDrawOverlays(this)) return null
         val view = View(this)
         val params = WindowManager.LayoutParams(
             1, 1,
@@ -223,9 +240,10 @@ class WatchService : LifecycleService() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT,
         )
-        runCatching { getSystemService(WindowManager::class.java).addView(view, params) }
-            .onSuccess { anchor = view }
+        return runCatching { getSystemService(WindowManager::class.java).addView(view, params); view }
+            .onSuccess { anchor = it }
             .onFailure { Log.w(TAG, "no overlay anchor; the gate may not open over other apps", it) }
+            .getOrNull()
     }
 
     private fun build(title: String, text: String): Notification {
@@ -262,6 +280,8 @@ class WatchService : LifecycleService() {
         private const val REGATE_MS = 5_000L
         private const val DUE_MS = 60_000L
         private const val SAVE_EXTRA_MS = 15_000L
+        private const val ANCHOR_SETTLE_MS = 50L
+        private const val ANCHOR_KEEP_MS = 3_000L
         private val SYSTEM_ALLOWED = setOf(
             "com.android.settings",
             "com.android.systemui",
