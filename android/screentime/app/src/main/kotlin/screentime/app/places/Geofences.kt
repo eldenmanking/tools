@@ -18,6 +18,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import screentime.app.Permissions
 import screentime.app.data.Repository
@@ -36,9 +38,12 @@ object Geofences {
     )
 
     /** Replace the registered geofences with [places]' (enabled ones, and markers). Does nothing without permission. */
+    // One registration at a time, or an older one finishing last could put back geofences since removed.
+    private val syncing = Mutex()
+
     @SuppressLint("MissingPermission")
-    suspend fun sync(context: Context, places: List<Place>) {
-        if (!Permissions.canUsePlaces(context)) return
+    suspend fun sync(context: Context, places: List<Place>) = syncing.withLock {
+        if (!Permissions.canUsePlaces(context)) return@withLock
         val client = LocationServices.getGeofencingClient(context)
         runCatching {
             client.removeGeofences(intent(context)).await()
@@ -52,7 +57,8 @@ object Geofences {
             }
             if (fences.isNotEmpty()) {
                 val request = GeofencingRequest.Builder()
-                    .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
+                    // Where you are now, inside or out: you may have come or gone while they weren't registered.
+                    .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER or GeofencingRequest.INITIAL_TRIGGER_EXIT)
                     .addGeofences(fences)
                     .build()
                 client.addGeofences(request, intent(context)).await()

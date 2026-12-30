@@ -34,6 +34,7 @@ import screentime.core.AppEvent
 import screentime.core.ExtraBalance
 import screentime.core.ForegroundTracker
 import screentime.core.Gate
+import screentime.core.Settings as RuleSettings
 import screentime.core.Snapshot
 import screentime.core.allows
 import screentime.core.gateLine
@@ -64,11 +65,10 @@ class WatchService : LifecycleService() {
     private var previousPkg: String? = null
     private var gatedAt = 0L
 
-    // Extra time is metered here and saved every SAVE_EXTRA_MS; a change from elsewhere (starting
-    // it on the gate) replaces the local copy.
-    private var extra = ExtraBalance()
-    private var extraSeen: ExtraBalance? = null
+    // Extra time spent since it was last saved (every SAVE_EXTRA_MS), and when a locked app was last in front.
+    private var unsaved = 0L
     private var extraSavedAt = 0L
+    private var lockedAt = 0L
 
     private val tick = object : Runnable {
         override fun run() {
@@ -105,13 +105,7 @@ class WatchService : LifecycleService() {
         )
         lifecycleScope.launch {
             repo.applyDue()
-            repo.snapshots.collect { s ->
-                snapshot = s
-                if (s.extra != extraSeen) {
-                    extra = s.extra
-                    extraSeen = s.extra
-                }
-            }
+            repo.snapshots.collect { snapshot = it }
         }
         // Keep the geofences in step with the places (markers included).
         lifecycleScope.launch {
@@ -157,7 +151,7 @@ class WatchService : LifecycleService() {
         // The permission dialog, only over this app: a locked app could keep raising its own to stay in front.
         val allowed = if (pkg != null && pkg in PERMISSION_CONTROLLERS && previousPkg == packageName) alwaysAllowed + pkg else alwaysAllowed
         val lockedInFront = pkg != null && !allows(e.gate, pkg, allowed, extraCovers = false)
-        meter(settings, now, elapsed, lockedInFront)
+        val extraCovers = meter(s.extra, settings, now, elapsed, lockedInFront)
 
         if (now - lastDue > DUE_MS) {
             lastDue = now
@@ -168,14 +162,14 @@ class WatchService : LifecycleService() {
             }
         }
 
-        val notice = gateTitle(e.gate).let { t -> if (e.gate is Gate.Locked && extra.covers(settings, now)) "Extra time" else t } to
+        val notice = gateTitle(e.gate).let { t -> if (e.gate is Gate.Locked && extraCovers) "Extra time" else t } to
             gateLine(e, now, zone)
         if (notice != shown) {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(notice.first, notice.second))
             shown = notice
         }
 
-        if (pkg == null || allows(e.gate, pkg, allowed, extra.covers(settings, now))) {
+        if (pkg == null || allows(e.gate, pkg, allowed, extraCovers)) {
             gatedPkg = null
             return
         }
@@ -189,15 +183,29 @@ class WatchService : LifecycleService() {
         }
     }
 
-    private fun meter(settings: screentime.core.Settings, now: Long, elapsed: Long, lockedInFront: Boolean) {
-        val next = extra.tick(settings, now, elapsed, lockedInFront)
-        val changedUse = next.inUse != extra.inUse
-        extra = next
-        if (changedUse || (next.spentMs != extraSeen?.spentMs && now - extraSavedAt > SAVE_EXTRA_MS)) {
-            extraSeen = next
-            extraSavedAt = now
-            lifecycleScope.launch { repo.putExtra(next) }
+    /**
+     * Count extra time used while a locked app is in front, save it every [SAVE_EXTRA_MS] (adding to what's
+     * stored, so a start from the gate isn't overwritten), and stop it when it runs out or after a minute
+     * away. Returns whether it covers a locked app now.
+     */
+    private fun meter(stored: ExtraBalance, settings: RuleSettings, now: Long, elapsed: Long, lockedInFront: Boolean): Boolean {
+        if (!stored.inUse) {
+            unsaved = 0
+            return false
         }
+        if (lockedInFront) {
+            unsaved += elapsed
+            lockedAt = now
+        }
+        val left = stored.remainingMs(settings, now) - unsaved
+        val idle = now - maxOf(lockedAt, stored.lastUsedAt ?: 0) >= ExtraBalance.IDLE_MS
+        if (left <= 0 || idle || (unsaved > 0 && now - extraSavedAt >= SAVE_EXTRA_MS)) {
+            val spent = unsaved
+            unsaved = 0
+            extraSavedAt = now
+            lifecycleScope.launch { repo.updateExtra { b -> b.spend(settings, now, spent).let { if (idle) it.stop() else it } } }
+        }
+        return left > 0 && !idle
     }
 
     private fun readEvents(from: Long, to: Long): List<AppEvent> {

@@ -92,10 +92,13 @@ fun Schedule.occurrences(from: Long, to: Long, zone: ZoneId): List<LongRange> {
     var d: LocalDate = first
     while (!d.isAfter(last)) {
         if (d.dayOfWeek.value in days) {
-            val midnight = d.atStartOfDay(zone)
-            val s = midnight.plusMinutes(start.toLong()).toInstant().toEpochMilli()
-            val e = (if (end > start) midnight.plusMinutes(end.toLong()) else midnight.plusDays(1).plusMinutes(end.toLong()))
-                .toInstant().toEpochMilli()
+            // Local times, so a schedule keeps its hours on the days the clocks change.
+            fun at(day: LocalDate, minute: Int) = day.atStartOfDay().plusMinutes(minute.toLong()).atZone(zone).toInstant().toEpochMilli()
+            val (s, e) = when {
+                start == end -> at(d, 0) to at(d.plusDays(1), 0)
+                end > start -> at(d, start) to at(d, end)
+                else -> at(d, start) to at(d.plusDays(1), end)
+            }
             if (e > from && s < to) out.add(s until e)
         }
         d = d.plusDays(1)

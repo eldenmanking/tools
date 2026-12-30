@@ -40,13 +40,20 @@ data class ExtraBalance(
     fun tick(s: Settings, now: Long, elapsedMs: Long, lockedInFront: Boolean): ExtraBalance {
         val b = current(s, now)
         if (!b.inUse) return b
-        if (!lockedInFront) {
-            return if (b.lastUsedAt != null && now - b.lastUsedAt >= IDLE_MS) b.stop() else b
-        }
-        val spent = (b.spentMs + elapsedMs).coerceAtMost(s.extraMs)
-        val next = b.copy(spentMs = spent, windowStartedAt = b.windowStartedAt ?: (now - elapsedMs), lastUsedAt = now)
+        return if (lockedInFront) b.spend(s, now, elapsedMs) else b.idle(now)
+    }
+
+    /** [ms] used up to [now] (starting the recharge window); no longer in use once none is left. */
+    fun spend(s: Settings, now: Long, ms: Long): ExtraBalance {
+        val b = current(s, now)
+        if (ms <= 0) return b
+        val spent = (b.spentMs + ms).coerceAtMost(s.extraMs)
+        val next = b.copy(spentMs = spent, windowStartedAt = b.windowStartedAt ?: (now - ms), lastUsedAt = now)
         return if (spent >= s.extraMs) next.stop() else next
     }
+
+    /** No longer in use after [IDLE_MS] without a locked app in front. */
+    fun idle(now: Long): ExtraBalance = if (inUse && lastUsedAt != null && now - lastUsedAt >= IDLE_MS) stop() else this
 
     companion object {
         /** Extra time stops after this long with no locked app in front, so it isn't left on by mistake. */

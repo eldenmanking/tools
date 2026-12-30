@@ -114,6 +114,18 @@ class ExtraTest {
     }
 
     @Test
+    fun spendAndIdle() {
+        val b = ExtraBalance().start(s, at("10:00"))
+        assertEquals(b, b.spend(s, at("10:00"), 0))
+        val used = b.spend(s, at("10:05"), 2 * MIN)
+        assertEquals(8 * MIN, used.remainingMs(s, at("10:05")))
+        assertEquals(at("10:03"), used.windowStartedAt)
+        assertTrue(used.idle(at("10:05") + 59_000).inUse)
+        assertFalse(used.idle(at("10:06")).inUse)
+        assertFalse(b.spend(s, at("10:20"), 15 * MIN).inUse)
+    }
+
+    @Test
     fun spendingIsCappedAtTheAllowance() {
         val b = ExtraBalance().start(s, at("10:00")).tick(s, at("10:20"), 20 * MIN, lockedInFront = true)
         assertEquals(10 * MIN, b.spentMs)

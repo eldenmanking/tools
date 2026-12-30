@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import screentime.core.Change
 import screentime.core.Config
 import screentime.core.EDIT_DELAY_MS
+import screentime.core.EXIT_DEBOUNCE_MS
 import screentime.core.ExtraBalance
 import screentime.core.LockLength
 import screentime.core.Pending
@@ -109,7 +110,13 @@ class Repository private constructor(private val db: Db) {
         when (change) {
             is Change.PutAllowlist -> rules.put(change.list.toRow(now))
             is Change.PutSchedule -> rules.put(change.schedule.toRow(now))
-            is Change.PutPlace -> rules.put(change.place.toRow(now))
+            is Change.PutPlace -> {
+                // Moved or resized: whether you're inside is no longer known; registering it again tells.
+                val old = rules.placesNow().firstOrNull { it.id == change.place.id }
+                val p = change.place
+                if (old != null && (old.lat != p.lat || old.lng != p.lng || old.radiusM != p.radiusM)) state.deletePresence(p.id)
+                rules.put(p.toRow(now))
+            }
             is Change.PutSettings -> rules.put(change.settings.toRow(now))
             is Change.Delete -> when (change.kind) {
                 Change.Kind.ALLOWLIST -> rules.deleteAllowlist(change.id, now)
@@ -126,23 +133,21 @@ class Repository private constructor(private val db: Db) {
     // lock early waits (Session.requestEnd), and a break starts later (breakFrom).
 
     /**
-     * Lock to [allowlistId] for [length]. A lock until you leave uses [placeId], or else a marker for
-     * where you are ([here]), saved with the lock so cleanup can't drop it in between.
+     * Lock to [allowlistId] for [length]. A lock until you leave gets its own marker circle [here] (where you
+     * are, or a copy of the place you're at), saved with the lock, so editing or deleting places can't
+     * leave it without a way to end.
      */
-    suspend fun lockNow(
-        allowlistId: String,
-        length: LockLength,
-        zone: ZoneId,
-        placeId: String? = null,
-        here: Pair<Double, Double>? = null,
-        now: Long = System.currentTimeMillis(),
-    ) = lock.withLock {
-        db.withTransaction {
-            val marker = here?.let { Place(newId(), "Here", it.first, it.second, radiusM = HERE_RADIUS_M, action = null, graceMin = 0) }
-            marker?.let { write(Change.PutPlace(it), now) }
-            state.put(lockNow(newId(), allowlistId, length, now, zone, placeId ?: marker?.id).toRow(now))
+    suspend fun lockNow(allowlistId: String, length: LockLength, zone: ZoneId, here: Circle? = null, now: Long = System.currentTimeMillis()) =
+        lock.withLock {
+            db.withTransaction {
+                val marker = here?.let { Place(newId(), "Here", it.lat, it.lng, radiusM = it.radiusM, action = null, graceMin = 0) }
+                marker?.let { write(Change.PutPlace(it), now) }
+                state.put(lockNow(newId(), allowlistId, length, now, zone, marker?.id).toRow(now))
+            }
         }
-    }
+
+    /** A circle on the map: where "until I leave" is. */
+    data class Circle(val lat: Double, val lng: Double, val radiusM: Int = HERE_RADIUS_M)
 
     suspend fun takeBreak(minutes: Int, now: Long = System.currentTimeMillis()) = state.put(breakFrom(newId(), minutes, now).toRow(now))
 
@@ -157,20 +162,26 @@ class Repository private constructor(private val db: Db) {
         state.put(p.toRow())
     }
 
+    /** Left, or (the first report after registering) outside already: either way, not there from [now]. */
     suspend fun exited(placeId: String, now: Long = System.currentTimeMillis()) {
-        state.presenceOf(placeId)?.toModel()?.exited(now)?.let { state.put(it.toRow()) }
+        val p = state.presenceOf(placeId)?.toModel()?.exited(now)
+            ?: (now - EXIT_DEBOUNCE_MS).let { Presence(placeId, enteredAt = it, exitedAt = it) }
+        state.put(p.toRow())
     }
 
-    // Extra time.
+    // Extra time: every write is a read-modify-write under the lock, so the gate starting it and the
+    // watcher metering it don't overwrite each other.
 
-    suspend fun putExtra(extra: ExtraBalance) = state.put(extra.toRow())
+    suspend fun updateExtra(f: (ExtraBalance) -> ExtraBalance) = lock.withLock {
+        db.withTransaction { state.put(f(state.extraNow()?.toModel() ?: ExtraBalance()).toRow()) }
+    }
 
     suspend fun startExtra(now: Long = System.currentTimeMillis()) {
-        val s = snapshot()
-        putExtra(s.extra.start(s.rules(now).settings, now))
+        val settings = snapshot().rules(now).settings
+        updateExtra { it.start(settings, now) }
     }
 
-    suspend fun stopExtra() = putExtra((state.extraNow()?.toModel() ?: ExtraBalance()).stop())
+    suspend fun stopExtra() = updateExtra { it.stop() }
 
     companion object {
         /** How big "here" is for a lock until you leave. */

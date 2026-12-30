@@ -68,6 +68,27 @@ class EvaluateTest {
     }
 
     @Test
+    fun startEqualToEndAtAnyTimeIsTheCalendarDay() {
+        val mon = Schedule("a", "Mon", days = setOf(1), start = 10 * 60, end = 10 * 60, allowlistId = "work")
+        val config = Config(allowlists = listOf(work), schedules = listOf(mon))
+        assertIs<Gate.Locked>(gate(config, at("09:00")).gate)
+        assertIs<Gate.Open>(gate(config, at("09:00", 1)).gate)
+    }
+
+    @Test
+    fun schedulesKeepTheirHoursWhenTheClocksChange() {
+        val ny = java.time.ZoneId.of("America/New_York")
+        val nine = Schedule("n", "Nine", start = 9 * 60, end = 17 * 60, allowlistId = "work")
+        // 2027-03-14 (spring forward) and 2027-11-07 (fall back) are Sundays.
+        for (day in listOf(LocalDate.of(2027, 3, 14), LocalDate.of(2027, 11, 7))) {
+            val occ = nine.occurrences(day.atStartOfDay(ny).toInstant().toEpochMilli(), day.plusDays(1).atStartOfDay(ny).toInstant().toEpochMilli(), ny)
+                .first { java.time.Instant.ofEpochMilli(it.first).atZone(ny).toLocalDate() == day }
+            assertEquals(day.atTime(9, 0).atZone(ny).toInstant().toEpochMilli(), occ.first)
+            assertEquals(day.atTime(17, 0).atZone(ny).toInstant().toEpochMilli(), occ.last + 1)
+        }
+    }
+
+    @Test
     fun severalLocksAllowOnlyAppsAllTheirListsShare() {
         val evening = Schedule("s2", "Evening", start = 16 * 60, end = 20 * 60, allowlistId = "chat")
         val g = gate(base.copy(schedules = listOf(workHours, evening)), at("16:30")).gate

@@ -83,22 +83,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun cancel(p: Pending) = viewModelScope.launch { repo.cancel(p) }
 
     fun lockNow(list: Allowlist, length: LockLength) = viewModelScope.launch {
-        var placeId: String? = null
-        var here: Pair<Double, Double>? = null
+        var here: Repository.Circle? = null
         if (length == LockLength.UNTIL_I_LEAVE) {
             val now = System.currentTimeMillis()
             val s = repo.snapshot()
-            // At a known place: lock until you leave it; anywhere else, until you leave where you are now.
-            placeId = s.config.places.firstOrNull { p -> p.enabled && s.presence[p.id]?.there(now) == true }?.id
-            if (placeId == null) {
-                here = Geofences.here(getApplication())
-                if (here == null) {
-                    _messages.emit("Couldn't get your location")
-                    return@launch
-                }
+            // At a place: until you leave it (a copy of its circle); anywhere else, until you leave where you are now.
+            here = s.rules(now).places.firstOrNull { p -> p.enabled && s.presence[p.id]?.there(now) == true }
+                ?.let { Repository.Circle(it.lat, it.lng, it.radiusM) }
+                ?: Geofences.here(getApplication())?.let { Repository.Circle(it.first, it.second) }
+            if (here == null) {
+                _messages.emit("Couldn't get your location")
+                return@launch
             }
         }
-        repo.lockNow(list.id, length, zone, placeId, here)
+        repo.lockNow(list.id, length, zone, here)
     }
 
     fun takeBreak(minutes: Int) = viewModelScope.launch { repo.takeBreak(minutes) }

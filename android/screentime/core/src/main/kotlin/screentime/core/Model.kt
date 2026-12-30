@@ -14,7 +14,7 @@ data class Allowlist(val id: String, val name: String, val apps: Set<String> = e
 
 /**
  * A weekly rule: on [days] (ISO, 1 = Monday .. 7 = Sunday) from [start] to [end], minutes of the day.
- * [end] <= [start] runs past midnight into the next day (22:00–07:00); [start] == [end] is the whole day.
+ * [end] < [start] runs past midnight into the next day (22:00–07:00); [start] == [end] is the whole day, midnight to midnight.
  * A LOCK uses [allowlistId]; a missing list allows nothing.
  */
 @Serializable
